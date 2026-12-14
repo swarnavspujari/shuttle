@@ -1,0 +1,1 @@
+The only folder where `fetch` is allowed (the policy check enforces it): the client of your own server. Keep it small and audited. XMLHttpRequest, WebSocket, EventSource and sendBeacon stay forbidden everywhere.

@@ -1,0 +1,386 @@
+/* In-page frames (countdown, pill, camera bubble) and the parts the control window shares.
+   Builds on tokens.css, base.css and shuttle.css; adds only what those do not cover. */
+
+/* Frames sit on top of any web page: their documents are transparent. */
+html.b3-frame,
+html.b3-frame > body {
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+/* The pill and the bubble grow up and to the right from their bottom-left corner (the host
+   anchors the frame there). Their content sits in that corner too, so nothing under the pointer
+   moves while the host catches up with a new size. */
+html.b3-anchor > body {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-start;
+  height: 100vh;
+}
+
+html.b3-anchor > body > * {
+  flex: none;
+}
+
+/* Tooltips ----------------------------------------------------------------------------------- */
+.b3-tip {
+  position: absolute;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Controls pill ------------------------------------------------------------------------------ */
+.b3-pill-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.b3-pill-wrap-page {
+  padding: 8px 12px 12px 8px;
+}
+
+.b3-pill-wrap-page[data-tip] {
+  padding-top: 46px;
+}
+
+/* A frame clips what is outside it: the in-page shadows stay inside the frame's margin. */
+.b3-pill-page {
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 3px 8px rgba(0, 0, 0, 0.28);
+}
+
+.b3-tips {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  height: 32px;
+  width: 100%;
+  pointer-events: none;
+  /* The tooltip's shadow must not reach the controls: Stop and Delete act only while they are
+     fully visible (IntersectionObserver v2), and a shadow over them counts as covering them. */
+  clip-path: inset(-24px -24px -6px -24px);
+}
+
+.b3-tips .b3-tip {
+  top: 0;
+  transform: translateX(-50%);
+}
+
+.b3-pill {
+  white-space: nowrap;
+}
+
+/* The focus ring must read on the ink pill in light mode too. */
+.n-recbar :focus-visible {
+  outline-color: #8fb8ff;
+}
+
+.b3-grip {
+  width: 24px;
+  margin-left: calc(var(--space-2) * -1);
+  cursor: grab;
+  touch-action: none;
+}
+
+.b3-grip:active {
+  cursor: grabbing;
+}
+
+.b3-paused-glyph {
+  display: none;
+  color: #ffc453;
+}
+
+.n-recbar[data-state='paused'] .b3-paused-glyph {
+  display: inline-block;
+}
+
+.n-recbar[data-state='paused'] .n-recbar-dot {
+  display: none;
+}
+
+.n-recbar[data-state='paused'] .n-recbar-time {
+  color: #ffc453;
+  animation: b3-blink 2s steps(1, end) infinite;
+}
+
+.n-recbar[data-warn] .n-recbar-time {
+  color: #ffc453;
+}
+
+@keyframes b3-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.n-recbar-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.b3-steps-status {
+  min-width: 0;
+  font-family: var(--font-text);
+  font-weight: var(--fw-strong);
+  color: var(--on-ink);
+}
+
+.b3-steps-status .n-icon,
+.b3-steps-count .n-icon {
+  color: #8fb8ff;
+}
+
+.b3-steps-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.b3-offline {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  color: #ffc453;
+}
+
+.n-recbar .n-recbar-stop {
+  margin-left: var(--space-1);
+}
+
+.b3-finish {
+  margin-left: var(--space-1);
+  border-radius: var(--radius-pill);
+}
+
+.b3-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-right: var(--space-1);
+}
+
+.b3-confirm-text {
+  margin-right: var(--space-1);
+  color: var(--on-ink);
+}
+
+.b3-confirm .n-btn {
+  border-radius: var(--radius-pill);
+}
+
+/* Collapsed: a small pill with the dot and the time. */
+.n-recbar[data-collapsed] {
+  height: 40px;
+  padding: 0 var(--space-3);
+  cursor: default;
+}
+
+.n-recbar[data-collapsed] .n-recbar-status {
+  min-width: 0;
+  padding-right: 0;
+}
+
+/* Muted or hidden is the quiet red "off" look of the recording bar, not the accent pressed look. */
+.n-recbar .n-iconbtn[aria-pressed='true'] {
+  border-color: transparent;
+}
+
+.n-recbar .n-iconbtn[data-off] {
+  background: rgba(255, 90, 95, 0.16);
+  color: #ff8a84;
+}
+
+/* Control window row: no shadow, and tighter so it fits a 400 px window. */
+.b3-pill-window {
+  gap: 2px;
+  padding: 0 var(--space-1) 0 var(--space-3);
+  box-shadow: none;
+}
+
+.b3-pill-window .n-iconbtn {
+  width: 32px;
+  height: 32px;
+}
+
+.b3-pill-window .n-recbar-status {
+  min-width: 0;
+  padding-right: var(--space-1);
+}
+
+.b3-pill-window .n-recbar-sep {
+  margin: 0 var(--space-1);
+}
+
+.b3-pill-window .n-recbar-stop {
+  width: auto;
+  height: 36px;
+}
+
+/* Camera bubble ------------------------------------------------------------------------------ */
+.b3-cam-wrap {
+  position: relative;
+  display: inline-block;
+  padding: 10px;
+}
+
+.b3-cam {
+  box-sizing: border-box;
+  touch-action: none;
+  box-shadow:
+    0 0 0 3px #ffffff,
+    0 0 0 4px rgba(18, 19, 21, 0.4),
+    0 2px 5px rgba(0, 0, 0, 0.3);
+}
+
+.b3-cam.b3-dragging {
+  cursor: grabbing;
+}
+
+.b3-cam-video {
+  transform: scaleX(-1);
+  pointer-events: none;
+}
+
+.b3-cam-off {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #ecedef;
+}
+
+.b3-cam-off[hidden] {
+  display: none;
+}
+
+.b3-cam-controls {
+  z-index: 1;
+}
+
+.b3-cam-controls .n-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.b3-cam-tips {
+  position: absolute;
+  left: 50%;
+  bottom: 58px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.b3-cam-tips .b3-tip {
+  position: relative;
+}
+
+/* Countdown ---------------------------------------------------------------------------------- */
+.b3-count {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.b3-count-page {
+  position: fixed;
+  inset: 0;
+}
+
+.b3-count-window {
+  position: absolute;
+  inset: 0;
+  flex-direction: row;
+  gap: var(--space-4);
+  padding: var(--space-3);
+}
+
+.b3-count-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.b3-count-window .b3-count-body {
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.b3-count-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.b3-count-start {
+  gap: var(--space-2);
+}
+
+.b3-count-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: #ffffff;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+
+.b3-count-page .b3-count-num {
+  width: 160px;
+  height: 160px;
+  font-size: 96px;
+}
+
+.b3-count-window .b3-count-num {
+  flex: none;
+  width: 88px;
+  height: 88px;
+  font-size: 52px;
+}
+
+.b3-count-text {
+  margin: 0;
+  color: #ffffff;
+  font: var(--fw-strong) var(--fs-subtitle) / var(--lh-subtitle) var(--font-display);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.b3-count-window .b3-count-text {
+  font-size: var(--fs-body-lg);
+  line-height: var(--lh-body-lg);
+}
+
+.b3-count-cancel {
+  gap: var(--space-2);
+}
+
+.b3-pop {
+  animation: b3-pop var(--dur-slow, 240ms) var(--ease-out);
+}
+
+@keyframes b3-pop {
+  from {
+    transform: scale(1.12);
+    opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .n-recbar[data-state='paused'] .n-recbar-time,
+  .b3-pop {
+    animation: none;
+  }
+}

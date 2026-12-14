@@ -1,0 +1,37 @@
+node_modules/
+dist/
+.e2e-build/
+test-results/
+playwright-report/
+blob-report/
+coverage/
+*.log
+.env
+.env.*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.wrangler/
+
+# Secrets and signing keys (security review L1). Never commit these.
+.dev.vars*
+*.pem
+*.key
+*.p12
+*.crx
+*.zip
+# Chrome Web Store API and Google service-account credentials
+client_secret*.json
+*service-account*.json
+*service_account*.json
+credentials*.json
+cws-*.json
+*webstore*.json
+
+# Copies of real websites (evaluations, security research, saved pages) and screenshots of them
+# stay on this computer: third-party content is never published with Shuttle.
+design/eval/
+design/sec*/
+design/real-pages/
+design/research/

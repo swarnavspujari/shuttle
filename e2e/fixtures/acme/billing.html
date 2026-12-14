@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Billing · Acme Admin</title><link rel="stylesheet" href="style.css"></head>
+<body><header><strong>Acme Admin</strong><nav><a href="dashboard.html">Dashboard</a> &nbsp; <a href="billing.html">Billing</a> &nbsp; <a href="keys.html">API keys</a></nav></header>
+<main><h1>Payment method</h1>
+<label for="name">Name on card</label><input id="name" name="ccname" autocomplete="cc-name">
+<label for="num">Card number</label><input id="num" name="cardnumber" inputmode="numeric">
+<div class="row"><div><label for="exp">Expiry</label><input id="exp" name="exp" placeholder="MM/YY"></div><div><label for="cvc">Security code</label><input id="cvc" name="cvc"></div></div>
+<label for="country">Country</label><select id="country"><option>United States</option><option>India</option><option>Germany</option></select>
+<div class="cb"><input type="checkbox" id="def"><label for="def" style="margin:0">Make this my default card</label></div>
+<button type="button" id="save" onclick="document.getElementById('msg').textContent='Card saved.'">Save card</button><p id="msg" role="status"></p></main></body></html>

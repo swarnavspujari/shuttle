@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Checkout</title>
+<style>
+  body { margin: 0; padding: 20px; font: 16px system-ui, sans-serif; background: #fff; color: #111; }
+  input { font: 24px monospace; width: 420px; border: 2px solid #333; display: block; margin: 4px 0 10px; }
+  iframe { display: block; border: 2px solid #999; width: 520px; height: 110px; margin: 8px 0; }
+</style></head>
+<body>
+<h1>Checkout</h1>
+<label for="pw">Password</label><input id="pw" type="password" value="hunter22secret">
+<label for="cc">Card</label><input id="cc" autocomplete="cc-number" value="4111 1111 1111 1111">
+<iframe id="xo" title="Payment"></iframe>
+<iframe id="same" title="Same site" src="inner-same.html"></iframe>
+<label for="note">Note</label><input id="note" value="Ship it on Monday 1234">
+<script>
+  const xo = new URLSearchParams(location.search).get('xo');
+  if (xo) document.getElementById('xo').src = `${xo}/pages/inner.html`;
+</script>
+</body>
+</html>

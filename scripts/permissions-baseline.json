@@ -1,0 +1,31 @@
+{
+  "permissions": [
+    "activeTab",
+    "desktopCapture",
+    "downloads",
+    "offscreen",
+    "scripting",
+    "storage",
+    "tabCapture",
+    "unlimitedStorage"
+  ],
+  "csp": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https: http://localhost:8787 http://127.0.0.1:8787; worker-src 'self'; style-src 'self'; font-src 'none'",
+  "optionalHostPermissions": [
+    "<all_urls>"
+  ],
+  "webAccessibleResources": [
+    {
+      "resources": [
+        "src/page/frames/*",
+        "src/page/components/*",
+        "src/page/steps-core.js",
+        "src/ui/*.css",
+        "icons/*.svg"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "use_dynamic_url": true
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "chrome"]
+  },
+  "include": [
+    "scripts/**/*.mjs",
+    "test/**/*.js",
+    "e2e/**/*.js",
+    "e2e/**/*.mjs",
+    "playwright.config.js",
+    "types/**/*.d.ts"
+  ],
+  "exclude": ["e2e/copy/**"]
+}

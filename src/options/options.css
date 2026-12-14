@@ -1,0 +1,101 @@
+/* Options (docs/product/screens.md section 10). Single column, 640 px. Tokens only. */
+
+.opt {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--space-10) var(--space-4) var(--space-16);
+}
+
+.opt-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 36px;
+}
+
+.opt-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--success);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-strong);
+}
+
+.opt-group {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.opt-group-title {
+  padding: 0 var(--space-1);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-strong);
+  letter-spacing: 0.04em;
+  line-height: var(--lh-caption);
+  text-transform: uppercase;
+}
+
+.opt-card {
+  overflow: hidden;
+}
+
+.opt-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 56px;
+  padding: var(--space-3) var(--space-4);
+}
+
+.opt-row + .opt-row {
+  border-top: 1px solid var(--line);
+}
+
+.opt-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.opt-label {
+  font-weight: var(--fw-regular);
+}
+
+label.opt-label {
+  cursor: pointer;
+}
+
+.opt-row > .n-select-wrap,
+.opt-row > .n-select {
+  flex: none;
+  width: 250px;
+}
+
+.opt-row > .n-btn,
+.opt-row > .n-seg {
+  flex: none;
+}
+
+.opt-row-field {
+  display: block;
+}
+
+.opt-row-field .n-field {
+  gap: 6px;
+}
+
+.opt-row-field .opt-label {
+  font-weight: var(--fw-regular);
+}
+
+@media (max-width: 520px) {
+  .opt-row {
+    flex-wrap: wrap;
+  }
+}

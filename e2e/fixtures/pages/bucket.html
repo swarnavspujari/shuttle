@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Buckets</title>
+<script src="watch.js"></script>
+<style>
+  body { margin: 0; font: 16px system-ui, sans-serif; background: #fff; color: #111; }
+  main { padding: 40px; max-width: 560px; }
+  button { font: inherit; padding: 8px 14px; }
+  .btn-primary { background: #2357c4; color: #fff; border: 0; border-radius: 6px; }
+  label { display: block; margin: 16px 0 6px; }
+  input { font: inherit; padding: 6px 8px; width: 280px; }
+  form[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Buckets</h1>
+  <button type="button" id="create-bucket" class="btn-primary css-1x2y3z">Create bucket</button>
+  <form id="new-bucket" hidden onsubmit="event.preventDefault(); document.getElementById('done').textContent = 'Created';">
+    <label for="bucket-name">Bucket name</label>
+    <input id="bucket-name" name="bucket" autocomplete="off">
+    <p><button type="submit" class="btn-primary">Create</button></p>
+  </form>
+  <p id="done"></p>
+  <p><button type="button" id="r-8f3a9c2e1b">Settings</button></p>
+  <p><a id="next" href="nav-b.html">Go to the next page</a></p>
+</main>
+<script>
+  document.getElementById('create-bucket').addEventListener('click', () => {
+    document.getElementById('new-bucket').hidden = false;
+  });
+</script>
+</body>
+</html>

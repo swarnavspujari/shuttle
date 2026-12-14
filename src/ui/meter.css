@@ -1,0 +1,34 @@
+/* The microphone level bar of src/ui/meter.js. Tokens only. */
+
+.n-meter {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 3px;
+  height: 8px;
+}
+
+.n-meter-bar {
+  border-radius: 2px;
+  background: var(--line);
+  transition: background-color var(--dur-instant) linear;
+}
+
+.n-meter-bar[data-on] {
+  background: var(--accent);
+}
+
+.n-meter-bar[data-on='hot'] {
+  background: var(--rec);
+}
+
+@media (forced-colors: active) {
+  .n-meter-bar {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+
+  .n-meter-bar[data-on] {
+    background: Highlight;
+  }
+}

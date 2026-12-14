@@ -1,0 +1,205 @@
+/* Set up your server (docs/product/screens.md section 9). Tokens and design-system classes only. */
+
+.setup-bar {
+  max-width: 640px;
+  padding: 0 var(--space-4);
+}
+
+.setup-bar-sep,
+.setup-bar-title {
+  color: var(--muted);
+}
+
+.setup {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--space-12) var(--space-4) var(--space-16);
+}
+
+.setup-lead {
+  margin-bottom: var(--space-6);
+}
+
+.setup-steps {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  list-style: none;
+}
+
+.setup-step {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  gap: var(--space-4);
+}
+
+.setup-num {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: var(--fw-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.setup-step-body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.setup-step-title {
+  font-family: var(--font-display);
+  font-size: var(--fs-body-lg);
+  font-weight: var(--fw-strong);
+  line-height: 32px;
+}
+
+.setup-text {
+  color: var(--muted);
+}
+
+.setup-text code {
+  white-space: nowrap;
+}
+
+.setup-text .setup-ext,
+.setup-ext {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.setup-details {
+  color: var(--muted);
+}
+
+.setup-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  border-radius: var(--radius-xs);
+  color: var(--accent-text);
+  font-weight: var(--fw-strong);
+  cursor: pointer;
+  list-style: none;
+}
+
+.setup-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.setup-details[open] summary .n-icon {
+  transform: rotate(90deg);
+}
+
+.setup-details p {
+  max-width: 56ch;
+  margin-top: var(--space-2);
+}
+
+/* Form */
+.setup-form {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 480px;
+}
+
+.setup-keywrap {
+  position: relative;
+}
+
+.setup-key-input {
+  padding-right: 44px;
+}
+
+.setup-eye {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 32px;
+  height: 32px;
+}
+
+.setup-connect {
+  min-width: 140px;
+}
+
+.setup-actions {
+  display: flex;
+}
+
+.setup .n-error {
+  align-items: flex-start;
+}
+
+.setup .n-error .n-icon {
+  margin-top: 0;
+}
+
+/* Result */
+.setup-result:empty {
+  display: none;
+}
+
+.setup-ok {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 480px;
+  padding: var(--space-4);
+  border: 1px solid var(--success);
+  border-radius: var(--radius);
+  background: var(--success-bg);
+}
+
+.setup-ok-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  color: var(--success);
+  font-weight: var(--fw-strong);
+}
+
+.setup-ok-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Note: the server is older than this version of Shuttle needs */
+.setup-note {
+  max-width: 580px;
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  gap: var(--space-3);
+}
+
+.setup-note-body {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* Update */
+.setup-update {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-12);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--line);
+  scroll-margin-top: var(--space-6);
+}
+
+@media (forced-colors: active) {
+  .setup-ok,
+  .setup-code {
+    border: 1px solid CanvasText;
+  }
+}

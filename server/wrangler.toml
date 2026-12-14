@@ -1,0 +1,62 @@
+# Shuttle server: template config (docs/contracts.md section 10.1).
+# `npm run setup` and `npm run update` write wrangler.local.toml (not committed): this file with your
+# real database id and bucket name. They deploy with that file; this one cannot be deployed as it is.
+# Make your own changes here, not in wrangler.local.toml: that file is written again on every run.
+name = "shuttle"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true          # every response goes through the Worker so headers apply
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "shuttle-videos"   # setup may add a suffix if taken
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shuttle"
+database_id = "REPLACED_BY_SETUP"
+migrations_dir = "migrations"
+
+[ai]
+binding = "AI"
+
+[[ratelimits]]
+name = "RL_API"
+namespace_id = "1001"
+simple = { limit = 600, period = 60 }
+
+[[ratelimits]]
+name = "RL_AUTH_FAIL"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "RL_UNLOCK"
+namespace_id = "1003"
+simple = { limit = 5, period = 60 }
+
+[[ratelimits]]
+name = "RL_UNLOCK_IP"
+namespace_id = "1004"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "RL_PUBLIC"
+namespace_id = "1005"
+simple = { limit = 300, period = 60 }
+
+[triggers]
+crons = ["17 3 * * *"]
+
+[vars]
+APP_VERSION = "0.1.0"
+MAX_TOTAL_BYTES = "9000000000"      # stays under the 10 GB free R2 storage
+MAX_VIDEO_BYTES = "4000000000"
+AI_DAILY_SECONDS = "12600"          # 210 min of the ~214 free Whisper minutes a day
+PASSWORD_ITERATIONS = "600000"      # client-side PBKDF2 the gate page and the extension must use (13.2)
+# secrets (wrangler secret put): OWNER_KEY, COOKIE_SECRET, PASSWORD_PEPPER

@@ -1,0 +1,1522 @@
+# Shuttle build contracts
+
+Source of truth for the interfaces between modules and between the extension and the server. Change
+it only together with every affected module. Product behaviour and copy: [product/screens.md](product/screens.md)
+and [product/user-stories.md](product/user-stories.md). Pattern files: [product/pattern-format.md](product/pattern-format.md).
+Threats and the tests that cover them: [threat-model.md](threat-model.md).
+
+Units: plain numbers are CSS px; names ending in `Ms` are milliseconds (integers); dates on the wire
+are ISO 8601 UTC strings; sizes are bytes. Words in code: a recording is a `video`, the guide is a
+`pattern`, the share URL is a `link`, its random path part is a `slug`.
+
+Engineering rules (from the project rules, enforced by `npm run check`): vanilla JS ES modules with
+`// @ts-check` + JSDoc, no bundler, no build step, zero runtime npm dependencies (one vendored file
+allowed: `vendor/mediabunny.js`, sections 9.2 and 9.4); no `eval`, no `innerHTML`/`outerHTML`/`insertAdjacentHTML`, no inline script/style,
+no remote code, no web fonts; `fetch` only in `src/net/**`; WCAG 2.2 AA.
+
+---
+
+## 1. Module map
+
+### 1.1 Extension (repo root is the extension)
+| Path | Kind | Owner | Purpose |
+|---|---|---|---|
+| `manifest.json` | config | B2 | section 15 |
+| `src/sw/service-worker.js` | ES module SW | B2 | entry; registers every listener at top level |
+| `src/sw/record.js` | SW | B2 | `sw/rec-start`, stream ids, recorder window, commands |
+| `src/sw/ui.js` | SW | B2 | inject/remove page UI, badge |
+| `src/sw/steps.js` | SW | B2 | `sw/step-event`: sender checks, `captureVisibleTab`, throttle |
+| `src/sw/offscreen.js` | SW | B2 | `ensureOffscreen()`, close when idle, startup recovery |
+| `src/offscreen/offscreen.html`, `offscreen.js` | offscreen doc | B2 | message router |
+| `src/offscreen/session.js` | offscreen | B2 | recording state machine (section 3), owner of live state |
+| `src/offscreen/media.js` | offscreen | B2 | streams, AudioContext mix, MediaRecorder |
+| `src/offscreen/compositor.js`, `compositor.worker.js` | offscreen + dedicated worker | B2 | screen mode: draws the camera bubble into the video (4.1) |
+| `src/offscreen/pcm-tap.worklet.js`, `segments.js` | AudioWorklet + offscreen | B2 | 16 kHz mono WAV transcript segments (4.2) |
+| `src/offscreen/live-upload.js` | offscreen | B2 | 8 MiB part buffer, live multipart upload |
+| `src/offscreen/jobs.js` | offscreen | B2 | persistent job queue (section 9.6) |
+| `src/offscreen/prepare.js` | offscreen | B2 | tidy pass and edit rendering with `vendor/mediabunny.js` |
+| `src/offscreen/poster.js` | offscreen | B2 | poster and waveform |
+| `src/offscreen/step-store.js` | offscreen | B2 | step intake, merge, numbering |
+| `src/offscreen/step-images.js` | offscreen | B2 | ring + blur + WebP encode |
+| `src/store/db.js` | module (IndexedDB) | B2 | section 8.3 |
+| `src/store/opfs.js` | module (OPFS) | B2 | section 8.4 |
+| `src/store/opfs-writer.worker.js` | dedicated worker | B2 | `createSyncAccessHandle` appends |
+| `src/shared/protocol.js` | module | B2 | section 5 (fully specified here) |
+| `src/shared/types.js` | typedefs only | B2 | section 16 |
+| `src/shared/constants.js` | module | B2 | section 16.3 |
+| `src/shared/settings.js` | module | B2 | section 16.4 |
+| `src/shared/messaging.js` | module | B2 | `send()`, `ensureOffscreen()` |
+| `src/shared/state.js` | module | B2 | read/subscribe `rec` and progress |
+| `src/page/host.js` | content script (classic, isolated world, top frame) | B3 | closed shadow root host for frames, drag/resize |
+| `src/page/steps.js` | content script (classic loader + dynamic `import()`, all frames) | B3 | click/type/navigate capture |
+| `src/page/steps-core.js` | ES module (web-accessible) | B3 | DOM side of step capture (target info, candidates, match counts) |
+| `src/page/frames/countdown.html/.js` | extension iframe | B3 | countdown |
+| `src/page/frames/pill.html/.js` | extension iframe | B3 | control pill |
+| `src/page/frames/bubble.html/.js` | extension iframe | B3 | camera bubble |
+| `src/page/components/pill.js`, `bubble.js`, `countdown.js` | ES modules | B3 | shared by frames and the recorder window |
+| `src/recorder/recorder.html/.js` | extension window | B3 | screen and camera-only control window (picker, camera preview, bubble corner/size, controls) |
+| `src/popup/**` | extension page | B4 | popup |
+| `src/setup/**` | extension page | B4 | set up your server |
+| `src/options/**` | extension page | B4 | options |
+| `src/welcome/**` | extension page | B4 | first run |
+| `src/ui/*.js` | DOM helpers | B4 | section 16.5 (`h`, `icon`, `announce`, `showToast`, `confirmDialog`, `openSheet`, `openMenu`) |
+| `src/ui/*.css`, `icons/*.svg` | design system | design-system agent | tokens and components named in screens.md 0.2/0.3 |
+| `src/review/**` | extension page | B5 | review page (player, trim, transcript, steps editor, link sheet) |
+| `src/library/**` | extension page | B5 | library |
+| `src/lib/**` | pure ES modules | B6 | section 16.6; no `chrome.*`, no DOM, no `Date.now()` without injection |
+| `src/net/api.js`, `src/net/server-config.js` | module | B6 | the only `fetch` (section 16.7) |
+| `vendor/mediabunny.js` | vendored ESM | B2 | pinned version, SHA-256 in `vendor/CHECKSUMS`; NOTICE.md entry (MPL-2.0) |
+| `scripts/**`, `package.json`, `tsconfig*.json`, `types/**` | tooling | B2 | policy updates (section 17, B2) |
+| `test/unit/lib/*.test.js` | node:test | B6 | |
+| `test/unit/store/*.test.js`, `test/unit/protocol.test.js`, `test/unit/policy*.test.js` | node:test | B2 | |
+| `e2e/fixtures.js`, `e2e/util.js`, `e2e/build-extension.mjs` | Playwright | B2 | extension copy with test hooks, fake server start |
+| `e2e/record-*.spec.js` | Playwright | B2 + B3 (B2 writes recorder-core specs, B3 writes `e2e/page-*.spec.js`) | |
+| `e2e/popup-*.spec.js`, `e2e/setup-*.spec.js` | Playwright | B4 | |
+| `e2e/review-*.spec.js`, `e2e/library-*.spec.js` | Playwright | B5 | |
+| `e2e/fixtures/pages/**` | static fixture pages | B3 (bucket app, login page) | |
+
+### 1.2 Server (`server/`)
+| Path | Owner | Purpose |
+|---|---|---|
+| `server/wrangler.toml` | B1 | template config (section 10.1); setup writes `wrangler.local.toml` (gitignored) |
+| `server/package.json` | B1 | scripts `setup`, `deploy`, `dev`, `test`; devDependency `wrangler` only |
+| `server/migrations/0001_init.sql` | B1 | section 11 |
+| `server/src/index.js` | B1 | `export default { fetch, scheduled }` |
+| `server/src/router.js` | B1 | hand-written router: `match(method, path) → { handler, params }` |
+| `server/src/handlers/api-*.js` | B1 | owner API |
+| `server/src/handlers/viewer-*.js` | B1 | public routes |
+| `server/src/auth.js` | B1 | owner key check, cookies (section 13) |
+| `server/src/password.js` | B1 | link-password verifier: SHA-256(derived key ‖ pepper), constant-time compare (13.2) |
+| `server/src/views.js` | B1 | private view counting |
+| `server/src/headers.js` | B1 | security headers (section 14) |
+| `server/src/html.js` | B1 | `html` tagged template with auto-escaping and `raw()` |
+| `server/src/viewer/*.js` | B1 | page templates (screens.md 12) |
+| `server/src/validate.js` | B1 | request and file validation |
+| `server/public/assets/v1/viewer.js`, `player.js`, `viewer.css` | B1 | progressive enhancement for the viewer; the folder is named `v1` on disk, but the files are served at `/assets/{hash}/` (10.7) |
+| `server/scripts/setup.mjs`, `setup-lib.mjs`, `setup-problems.mjs`, `sync-ui.mjs`, `dev.mjs` | B1 | setup, update and local server (section 10.9) |
+| `server/test/*.test.js` | B1 | `node --experimental-sqlite --test test/` |
+| `server/test/fakes/{r2,d1,ai,ratelimit}.js` | B1 | in-memory bindings (D1 on `node:sqlite`) |
+| `server/test/node-host.js` | B1 | runs `handle()` on `node:http` with fakes, for extension e2e (section 17.4) |
+
+---
+
+## 2. Contexts and who owns what
+
+| Context | Lives | Owns | Never does |
+|---|---|---|---|
+| Service worker | wakes on events, dies any time | stream id minting (`tabCapture`, opening the recorder window), page injection, `captureVisibleTab`, badge, opening tabs/windows, writing `chrome.storage.session` on behalf of the offscreen document | keeps state in variables across events |
+| Offscreen document (`reasons: ['USER_MEDIA', 'DISPLAY_MEDIA', 'AUDIO_PLAYBACK', 'BLOBS']`) | from first recording or pending job until idle 60 s | **the authoritative recording state**, media streams, MediaRecorder, OPFS appends, live upload, job queue, step store and images | calls `chrome.*` other than `chrome.runtime` (it has no other API) |
+| Page host (content script, top frame) | per page load while recording | closed shadow root, iframe placement, drag/resize | reads recording state (it only gets `page/*` messages) |
+| Steps script (content script, all frames) | per frame while capturing steps | DOM observation, target description, private-field detection, value hiding | sends raw private values |
+| Frames (pill, bubble, countdown; extension origin) | inside the page | rendering controls; reading `rec` from `chrome.storage.session` | trust `postMessage` from the page |
+| Recorder (control) window | screen and camera modes | calling `chooseDesktopMedia`, camera preview, bubble corner/size choice, controls, countdown; **in screen mode it is also the recorder**: it runs the same modules as the offscreen document (`recordScreenHere` in `src/offscreen/window-host.js`), because a desktop stream id works only in the page that opened the picker. It answers the session's `off/*` messages, writes jobs to IndexedDB and kicks the offscreen document. Closing it stops the recording (the SW finishes it with `off/recover { closedVideoId }`). | record in camera-only mode (the offscreen document does) |
+| Popup, setup, options, welcome, review, library | while open | their UI; edits written to IndexedDB, then `off/kick` | write media files other than step screenshot blur (through `src/store/opfs.js`) |
+
+`chrome.storage.session` access level stays `TRUSTED_CONTEXTS` (extension pages and frames only, never
+content scripts).
+
+---
+
+## 3. Recording state machine
+
+### 3.1 States
+`RecState.state` ∈ `starting`, `countdown`, `recording`, `paused`, `stopping`, `stopped`. "Idle" is
+`rec === null` in `chrome.storage.session`. Steps-only sessions use the same states without
+`countdown` (kind `steps`; `recording` = capturing).
+
+| From | Event | To | Side effects (owner) |
+|---|---|---|---|
+| idle | `sw/rec-start` accepted | starting | SW: new `sessionId` (UUID v4) and `videoId` (`newVideoId()`), `ensureOffscreen()`, `off/rec-begin`. |
+| starting | offscreen got all streams | countdown (or recording when countdown off, or kind `steps`) | Offscreen: create server video + live upload (section 9.3), report state. SW: mount UI (`page/ui-mount`) for tab mode; recorder window shows its own countdown. |
+| starting | stream error | idle | Offscreen: release streams, report error; SW writes `lastError` (shown by the popup next time), badge "!" for 4 s. |
+| countdown | `off/countdown-done` | recording | Offscreen starts MediaRecorders and the active clock. |
+| countdown | `off/countdown-cancel` | idle | Offscreen: stop streams, `DELETE /api/videos/{id}` (job), delete local record. SW unmounts UI. |
+| recording | `pause` | paused | MediaRecorder `pause()`, transcript segment closed, clock stops. |
+| paused | `resume` | recording | `resume()`, new transcript segment. |
+| recording, paused | `restart` | countdown | Offscreen: stop recorders, truncate `original.*`, abort live upload, delete local audio segments and steps, start a new live upload on the same server video; SW remounts countdown. |
+| recording, paused | `stop`, `tab-closed`, `source-ended`, `limit`, `disk-low` | stopping | Offscreen: stop recorders, flush OPFS, send last part, complete live upload, queue jobs (section 9.6). |
+| stopping | files flushed | stopped | Offscreen reports `{ state: 'stopped', stopReason }`. SW: unmount page UI, open `src/review/review.html?id={videoId}&from=stop` in a new active tab (next to the recorded tab), clear badge, then write `rec = null`. |
+| recording, paused, countdown | `discard` | idle | Offscreen: stop everything, abort upload, `DELETE /api/videos/{id}`, delete OPFS folder and DB records. SW unmounts UI. |
+| any | offscreen document gone (crash) | idle | SW on next wake (`runtime.onStartup`, popup open, `sw/ensure-offscreen`) finds a `videos` record with `state: 'recording'` and no offscreen document → `off/recover`. |
+
+### 3.2 `RecState` (in `chrome.storage.session` key `rec`)
+```js
+/** @typedef {Object} RecState
+ * @property {string} sessionId         UUID v4
+ * @property {string} videoId           'v_' + 22 base64url
+ * @property {'video'|'steps'} kind
+ * @property {'tab'|'screen'|'camera'|null} source   null for kind 'steps'
+ * @property {'starting'|'countdown'|'recording'|'paused'|'stopping'|'stopped'} state
+ * @property {number|null} tabId        recorded tab (tab mode, steps-only) or null
+ * @property {number|null} windowId     recorder window id (screen, camera) or the tab's window
+ * @property {number} startedAt         epoch ms when 'recording' was first entered (0 before)
+ * @property {number} activeMs          recorded time up to clockAt (paused time excluded)
+ * @property {number} clockAt           epoch ms of the last activeMs update
+ * @property {number} limitMs           7_200_000 (test hook may lower it)
+ * @property {boolean} micOn
+ * @property {boolean} micMuted
+ * @property {boolean} cameraOn
+ * @property {boolean} cameraHidden
+ * @property {boolean} captureSteps
+ * @property {number} stepCount
+ * @property {'none'|'connecting'|'sending'|'offline'|'full'|'auth'} server
+ * @property {string|null} link
+ * @property {'stopped'|'tab-closed'|'source-ended'|'limit'|'disk-low'|null} stopReason
+ * @property {'disk-low'|'last-5-min'|null} warning
+ */
+```
+Elapsed time for display: `elapsedMs(rec, now) = rec.activeMs + (rec.state === 'recording' ? now - rec.clockAt : 0)`
+(`src/shared/state.js`). Frames tick locally with `requestAnimationFrame` throttled to 4 Hz.
+
+Single writer rule: only the offscreen document decides state; it sends the full `RecState` in
+`sw/rec-state` after every change (and every 10 s while recording, to refresh `activeMs`); the SW
+writes it verbatim. Nobody else writes `rec`.
+
+### 3.3 Badge (SW, from every `sw/rec-state`)
+| Condition | Text | Background |
+|---|---|---|
+| video recording, no steps | `REC` | `rec-strong` |
+| video recording with steps | step count | `rec-strong` |
+| steps-only | step count (`0` too: never empty while capturing, 5.3) | `accent-text` |
+| paused | same text | `muted` |
+| start failed | `!` for 4 s | `danger` |
+Colors are the light-theme hex values of those Notions tokens, copied from `src/ui/tokens.css` into
+`BADGE_COLORS` in `src/shared/constants.js` (the badge API needs literal colors).
+Badge title (`setTitle`): "Shuttle: recording", "Shuttle: paused", "Shuttle: capturing steps".
+
+### 3.4 Commands (manifest `commands`)
+- `toggle-recording` (Alt+Shift+R): idle → start with saved settings (tab mode on the active tab;
+  screen/camera → open recorder window); recording/paused/countdown → `stop` (countdown → cancel).
+- `toggle-pause` (Alt+Shift+P): recording ⇄ paused; ignored otherwise.
+
+### 3.5 Starting per source
+| Source | Gesture | Stream id | Countdown shown in | Controls |
+|---|---|---|---|---|
+| tab | popup Record or command | SW: `chrome.tabCapture.getMediaStreamId({ targetTabId })` | page frame | page pill + bubble |
+| screen | popup Record (opens the control window `recorder.html?source=screen`, which calls the picker on load: no extra click) | recorder window: `chrome.desktopCapture.chooseDesktopMedia(['screen','window','tab','audio'])`; it then calls `recordScreenHere({ options, streamId })`, which sends `sw/rec-start` (`streamId: null`; the SW only mints the ids and sends no `off/rec-begin`) and records in the window | control window | control window; camera drawn into the video by the compositor (4.1), in the window |
+| camera | popup Record | none (offscreen `getUserMedia` camera) | control window | control window |
+| steps-only | popup "Capture steps only" | none | none | page pill (steps variant) |
+
+### 3.6 All-pages access in tab mode (optional `<all_urls>`)
+`activeTab` access ends when the recorded tab navigates to another origin, and with it the in-page
+camera bubble, the pill and step capture. Rule:
+1. **When it is asked.** Once: at the first Record (or "Capture steps only") in tab mode where the
+   camera or Capture steps is on, `<all_urls>` is not granted and `settings.allSitesAsked` is false.
+   The popup shows the ask panel (screens.md 1.8) instead of starting; "Allow" calls
+   `chrome.permissions.request({ origins: ['<all_urls>'] })` from that click, then starts; "Not now"
+   starts without it. Either way `allSitesAsked` becomes true and the popup never asks again. Options
+   has a switch "Keep camera and controls on every page" that requests or removes it later
+   (`chrome.permissions.remove`).
+2. **Granted.** The SW listens to `tabs.onUpdated` (`status: 'complete'`) for the recorded tab and, on
+   every navigation, injects `host.js` (top frame) and, when capturing steps, `steps.js` (all frames),
+   then sends `page/ui-mount` and `page/steps-start` again. Same-document navigations need nothing.
+   Restricted pages (`isRestrictedUrl`) are skipped; a `navigate` step is still recorded by the SW
+   from `tabs.onUpdated` (url and title only).
+3. **Declined.** Recording works. Bubble, pill and steps exist only on pages where `activeTab` access
+   exists (the page where Record was pressed and same-origin pages after it). When the recorded tab
+   lands on a page without access, the tab video keeps recording without the bubble; the popup, when
+   opened, re-injects (`sw/inject-ui`, opening the popup grants `activeTab`) and shows the notice in
+   screens.md 1.6.
+4. **Screen mode** never needs it for the camera (drawn into the video, 4.1); steps in screen mode
+   follow rules 2 and 3 for the active tab.
+
+---
+
+## 4. Media and capture parameters (offscreen, `src/offscreen/media.js`)
+
+- Constraints: tab `{ audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId } }, video:
+  { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId, maxWidth, maxHeight, maxFrameRate: 30 } } }`;
+  screen: same with `'desktop'` (audio only when the picker returned `canRequestAudioTrack`);
+  camera: `getUserMedia({ video: { deviceId, width: 1280, height: 720, frameRate: 30 }, audio: … })`.
+  `maxWidth/maxHeight` by quality: standard 1280x720, high 1920x1080, highest 3840x2160.
+- Mic: `getUserMedia({ audio: { deviceId, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })`.
+- Mix: one `AudioContext`; tab/system audio → `MediaStreamAudioDestinationNode`; in tab mode also →
+  `ctx.destination` so the user still hears the tab (never for desktop audio: echo); mic → `GainNode`
+  (mute = gain 0) → destination node.
+- Recorder: `MediaRecorder(new MediaStream([videoTrack, mixedAudioTrack]), { mimeType, videoBitsPerSecond, audioBitsPerSecond: 128_000 })`,
+  `mimeType` = first supported of `MIME_PREFERENCE` (16.3), bitrate standard 2.5 Mbps, high 5 Mbps,
+  highest 12 Mbps, `start(1000)` (1 s chunks). Set `videoKeyFrameIntervalDuration: 1000` (Chrome's MP4 recorder writes one fragment per key-frame interval and only whole fragments reach the disk, so a crash or a closed window loses about 2 s instead of 4) when the
+  option exists.
+- Transcript segments: 16 kHz mono 16-bit PCM WAV files of about 30 s (4.2). Not made when there is
+  no audio track or no server.
+- Silence watch: an `AnalyserNode` on the mic; if the mic RMS stays under -50 dBFS for the whole
+  recording, the video record gets `warnings: ['mic-silent']` (review notice).
+- Track `ended` on the video track → stop with reason `source-ended` (screen) or `tab-closed` (tab,
+  confirmed by `tabs.onRemoved` via SW `off/command { command: 'stop', reason }`).
+- Disk: `navigator.storage.estimate()` every 30 s; free = quota - usage; < 300 MB → stop `disk-low`.
+- Limit: at `limitMs - 300_000` set `warning: 'last-5-min'`; at `limitMs` stop `limit`.
+
+### 4.1 Screen mode: camera drawn into the video (`compositor.js` + `compositor.worker.js`)
+No Picture-in-Picture window: the bubble is part of the recorded frames, so it shows whether the user
+shares a screen, a window or a tab, and it never depends on `requestAnimationFrame` (the offscreen
+document is never visible).
+- Main thread: `new MediaStreamTrackProcessor({ track: screenVideoTrack })`, the same for the camera
+  track (offscreen `getUserMedia`, 1280x720), and `new MediaStreamTrackGenerator({ kind: 'video' })`.
+  The two `readable` streams and the generator's `writable` are transferred to the worker. The
+  MediaRecorder records `[generator, mixedAudioTrack]`.
+- Worker loop, frame-driven: reading either stream wakes it. The latest camera `VideoFrame` is kept
+  (the previous one is closed at once). An output frame is made on every screen frame, and on a
+  camera frame when no output was made in the last 33 ms (a still screen sends few frames, the
+  bubble must still move). Output: draw the latest screen frame to an `OffscreenCanvas` the size of
+  the screen frame (capped to the quality size), then the camera frame mirrored, `object-fit: cover`,
+  clipped to a circle with a 2 px white ring, at `bubbleRect()` (16.6 `layout.js`); `new VideoFrame(canvas,
+  { timestamp })` with `timestamp = max(lastTimestamp + 1, now)` on the worker's clock (screen and camera timestamps count from different starts and cannot be mixed); write; close inputs no
+  longer needed. When the camera is off or hidden, screen frames are passed through unchanged.
+- Backpressure: when the writer's `desiredSize <= 0`, the frame is dropped (never queued).
+- Layout: `{ corner: 'top-left'|'top-right'|'bottom-left'|'bottom-right', size: 'S'|'M'|'L', hidden:
+  boolean }`, default bottom-left M; diameter 14% / 20% / 28% of the output height, margin 3% of the
+  height. Chosen in the control window before and during recording (`off/bubble-layout`), saved in
+  `settings.screenBubble`.
+- Camera lost mid-recording: pass-through from then on; `rec.cameraOn = false`.
+
+### 4.2 Transcript segments as WAV (`pcm-tap.worklet.js` + `segments.js`)
+- An `AudioWorkletNode` on the mixed audio (after the mic gain, so muted parts are silent) posts
+  Float32 blocks to `segments.js`, which resamples to 16 000 Hz mono (`resampleLinear`, 16.6) and
+  converts to Int16 (`floatToInt16`).
+- A segment closes after 30 000 ms of active time, at pause and at stop; `encodeWav(int16, 16000)`
+  writes a 44-byte RIFF header + data (about 960 KB per 30 s). It is stored as `audio/{n}.wav` with
+  `startMs` (active clock at its first sample) and `durationMs`, and a `transcribe:{n}` job is queued.
+- No gap between segments: the sample stream is cut, not restarted.
+
+---
+
+## 5. Messages (`src/shared/protocol.js`)
+
+### 5.1 Envelope and rules
+- Message: `{ v: 1, target: 'sw' | 'offscreen' | 'page', type, ...fields }`, built with
+  `makeMessage(target, type, fields)`.
+- Reply: `{ ok: true, ...data }` or `{ ok: false, error: { code, message } }`.
+- Every receiver calls `routeCheck(msg, sender, target, env)` first: returns `null` (not for me:
+  return `false` from the listener) or an `ErrorResponse` (reply with it) or `{ ok: true }`.
+- `routeCheck` rejects: wrong `v`; unknown `type`; a sender kind not allowed for the type
+  (`E_FORBIDDEN_SENDER`); missing, extra or malformed fields (`E_BAD_MESSAGE`).
+- Sender kind is derived from `sender`, never from fields: `sender.id !== chrome.runtime.id` →
+  reject; `sender.url` path decides `popup` (`/src/popup/`), `recorder`, `frame` (`/src/page/frames/`),
+  `review`, `library`, `setup`, `options`, `welcome`, `offscreen`, `sw` (no `sender.tab` and URL =
+  service worker); a message with `sender.tab` and a non-extension `sender.url` is `content`.
+- For `content` senders the SW takes `tabId`, `frameId`, `documentId` and URL from `sender`, never from
+  fields. `host.js` messages are valid only from `frameId === 0`.
+- `onMessageExternal` and `onConnectExternal` are never registered (policy lint).
+
+### 5.2 Message table
+| Type | From → To | Fields | Reply data |
+|---|---|---|---|
+| `sw/rec-start` | popup, recorder → SW | `options: RecOptions, tabId: number\|null, streamId: string\|null` | `{ sessionId, videoId }` |
+| `sw/open-recorder` | popup → SW | `options: RecOptions` | `{ windowId }` |
+| `sw/rec-state` | offscreen, recorder (screen mode) → SW | `state: RecState\|null` | `{}` |
+| `sw/progress` | offscreen → SW | `videoId: string, progress: JobProgress\|null` | `{}` |
+| `sw/step-event` | content (steps.js) → SW | `sessionId: string, event: StepEvent` | `{ accepted: boolean }` |
+| `sw/step-preshot` | content (steps.js, top frame) → SW | `sessionId, rects: Rect[]` (≤ 500: the top page's blur worked out now), `uiRects: Rect[]` (≤ 4: Shuttle's frames, hidden now but maybe not yet painted hidden), `viewport` | `{}`. Sent at `pointerdown` and at Enter in a text field, before the step: the SW takes the picture at once and gives it to the next step of that page within 1 s (a click or Enter that opens another page leaves no time to take it later). Kept only when the page that asked is still there after the picture, or the page that replaced it had not painted yet. |
+| `sw/inject-ui` | popup → SW | `tabId: number` | `{ injected: boolean }` |
+| `sw/focus-recording` | popup → SW | none | `{}` |
+| `sw/ensure-offscreen` | popup, review, library, recorder → SW | none | `{}` |
+| `sw/offscreen-idle` | offscreen → SW | none | `{ closed: boolean }` |
+| `sw/lifecycle` | offscreen → SW | `event: 'jobs-pending'\|'jobs-done'` | `{}` |
+| `sw/kick` | review, library, popup, setup, recorder → SW | `videoId: string\|null` | the reply of `off/kick`. The SW opens the offscreen document first (and again, at most twice, when nobody answered because it closed meanwhile), then sends `off/kick`. Pages never message the offscreen document for jobs. |
+| `sw/retry` | review → SW | `videoId, job: JobType` | as `sw/kick`, for `off/retry` |
+| `sw/delete-video` | review, library, popup → SW | `videoId` | as `sw/kick`, for `off/delete-video` |
+| `sw/send` | review, library → SW | `videoId, cancel: boolean` | as `sw/kick`, for `off/send` |
+| `sw/frame-hello` | frame → SW | none | `{ sessionId: string\|null }` (5.3) |
+| `sw/frame-layout` | frame → SW | `sessionId, op: 'size'\|'move'\|'focus-page', x: number, y: number` (−4000–4000; `size` ≥ 0; `focus-page` 0, 0) | `{}` (5.3) |
+| `off/rec-begin` | SW → offscreen | `sessionId, videoId, options: RecOptions, streamId: string\|null, tabId: number\|null, windowId: number\|null, extras: RecExtras` (`{ hideEmails, words, expiresAt, allowDownload }`: the settings the offscreen document cannot read; the link expiry and download switch are sent at `POST /api/videos`), `tabSize: { width, height }\|null` (tab video: the tab's viewport in device pixels at the start, integers 2–20000; the video is recorded at this size, capped at the quality size, never scaled up; null otherwise or when unknown) | `{}` |
+| `off/countdown-done` | frame, recorder → offscreen | `sessionId` | `{}` |
+| `off/countdown-cancel` | frame, recorder → offscreen | `sessionId` | `{}` |
+| `off/command` | frame, recorder, popup, SW → offscreen | `sessionId, command: Command, reason: StopReason\|null` | `{ state: RecState }` |
+| `off/bubble-layout` | recorder → offscreen | `sessionId, corner: 'top-left'\|'top-right'\|'bottom-left'\|'bottom-right', size: 'S'\|'M'\|'L', hidden: boolean` | `{}` (screen mode only; `E_NOT_RECORDING` otherwise) |
+| `off/step-add` | SW → offscreen | `sessionId, event: StepEvent, screenshot: string\|null, reuseLast: boolean` | `{ index: number }` (`-1` when merged/dropped) |
+| `off/kick` | SW → offscreen (from `sw/kick`) | `videoId: string\|null` (null = all) | `{}` |
+| `off/retry` | SW → offscreen (from `sw/retry`) | `videoId, job: JobType` | `{}` |
+| `off/delete-video` | SW → offscreen (from `sw/delete-video`) | `videoId` | `{}` |
+| `off/send` | SW → offscreen (from `sw/send`) | `videoId, cancel: boolean` | `{}`. "Send link" (`cancel: false`): queues `create-remote` for a video with no `remote`, and wakes the video's stuck jobs (waiting, or backing off) so they run now; it is also the review page's and library's "Try again" for a send. `cancel: true` (9.6, "Cancel"). `E_ALREADY_RECORDING` while the video is recorded. Safe to repeat. |
+| `off/recover` | SW → offscreen | `closedVideoId: videoId\|null` (a screen recording whose control window was closed: saved as a normal Stop) | `{ recovered: string[] }` |
+| `off/ping` | SW → offscreen | none | `{ recording: boolean, pendingJobs: number }` |
+| `page/ui-mount` | SW → host.js | `sessionId, kind: 'video'\|'steps', countdown: boolean, pill: boolean, bubble: boolean` | `{}` |
+| `page/ui-update` | SW → host.js | `sessionId, cameraHidden: boolean, collapsed: boolean\|null` | `{}` |
+| `page/ui-unmount` | SW → host.js | `sessionId` | `{}` |
+| `page/steps-start` | SW → steps.js (all frames) | `sessionId, hideEmails: boolean, words: string[]` | `{}` |
+| `page/steps-stop` | SW → steps.js | `sessionId` | `{}` |
+| `page/frame-hello` | SW → host.js | `sessionId, frame: 'countdown'\|'pill'\|'bubble'` | `{ known: boolean }` (5.3) |
+| `page/frame-layout` | SW → host.js | `sessionId, frame, op, x, y` (as `sw/frame-layout`) | `{}` (5.3) |
+| `page/ui-shot` | SW → host.js | `sessionId, hidden: boolean` (true right before a step picture: Shuttle's frames stop painting and the reply comes after two animation frames; false right after it; the host shows them again on its own after 2 s) | `{ doc: string\|null }` (a token of the answering document; the SW keeps the picture only when the same document answers both, so a page that a link replaced in between never gets the old page's blur) |
+
+`Command` = `'pause'|'resume'|'stop'|'restart'|'discard'|'mute'|'unmute'|'camera-hide'|'camera-show'`.
+`StopReason` = `'stopped'|'tab-closed'|'source-ended'|'limit'|'disk-low'`; required (non-null) only
+with `stop`, else `null`.
+
+Field rules: `sessionId` lowercase UUID v4; `videoId` `^v_[A-Za-z0-9_-]{22}$`; `streamId` 1–512 chars;
+`screenshot` a PNG data URL ≤ 40 MB; `words` ≤ 50 items of 1–40 chars; `options` exactly the keys of
+`RecOptions` with valid values; `event` validated by `isStepEvent` (16.1).
+
+### 5.3 Frame ↔ host channel
+The recorded page is hostile, and the frames live in its window, so nothing between a frame and the
+host goes through the page's window (`postMessage`): the page could read it, forge it (a frame's
+WindowProxy, once the page holds it, can be navigated to the page's own document, which keeps the
+same `contentWindow`), or hand the frame a port of its own. A frame cannot tell the host's content
+script from the page's script (same window, same origin). Runtime messages carry a sender the
+browser vouches for, so the frames use them:
+
+- **Layout.** A frame sends `sw/frame-layout` `{ sessionId, op, x, y }`: `size` (x = width,
+  y = height; 0 × 0 hides the frame, and removes the countdown), `move` (x = dx, y = dy, from the
+  pill's grip and the bubble's drag and arrow keys) or `focus-page` (0, 0). The SW takes the frame
+  kind from `sender.url` (`/src/page/frames/<kind>.html`), checks that the sender is a child frame
+  (`sender.frameId > 0`) of the recorded tab (`sender.tab.id === rec.tabId`) and that `sessionId` is
+  the live one, and passes it on, in order, to that tab's top frame as `page/frame-layout`. The host
+  checks it like its other `page/*` messages (from the SW, exact keys, numbers in range, its own
+  session) and lays out its frame of that kind. It carries no recording data.
+- **Session id.** Frames are loaded as `chrome.runtime.getURL(PATHS.pill)` with nothing in the URL.
+  A frame asks `sw/frame-hello`; the SW answers the live `sessionId` only to a child frame of the
+  recorded tab whose host, asked with `page/frame-hello`, has mounted a frame of that kind for that
+  session; anyone else gets `null` and the frame stays inert (a frame opened as a tab, in another
+  tab, or embedded by a page). The frame sends that id in every command; the offscreen document
+  rejects a command whose `sessionId` is not the live one (`E_NOT_RECORDING`).
+- **The host listens to no window messages.** The page cannot reach the frames (they sit in a
+  closed shadow root, so they are not in `window.frames`, and they never post to the page, so no
+  `MessageEvent.source` hands one over). If a frame still loads a second document (its `load` event
+  fires twice: something navigated it), the host removes it and adds a fresh frame in its place
+  (the pill keeps its position).
+- **Clicks the person can see.** The pill's Stop, Finish, Start over, Delete recording and the
+  confirm button act on a pointer click only while IntersectionObserver v2 reports the control
+  visible (`trackVisibility: true`, `delay: 100`, `entry.isVisible`; false under `opacity` or a
+  `filter` on `<html>`, or when page content covers the control); where v2 is missing, the click must
+  be trusted. Keyboard activation (a trusted click with `detail` 0) always counts. The tooltip
+  layer is clipped so its shadow never covers the controls.
+- **Badge.** While a capture runs, the toolbar badge is never empty (a steps-only session with no
+  steps shows `0`), so a page that hides or covers the pill cannot hide that it is recording.
+
+Session messages (`off/countdown-done`, `off/countdown-cancel`, `off/command`, `off/bubble-layout`,
+`off/step-add`) are answered only by the document that hosts that session (offscreen document, or
+the control window in screen mode); every other receiver stays silent.
+
+Frames are web-accessible with `use_dynamic_url`; a page that embeds one by the extension's static
+id gets an error page, and one that loads anyway gets no session id (above), so it is inert.
+
+### 5.4 Steps capture (content → SW → offscreen)
+`StepEvent` (built in `src/page/steps-core.js`, values already hidden in the page):
+```js
+/** @typedef {Object} StepEvent
+ * @property {'click'|'type'|'select'|'check'|'uncheck'|'press'|'navigate'} action
+ * @property {number} atMs            performance.timeOrigin + performance.now() (epoch ms)
+ * @property {{ url: string, title: string }} page
+ * @property {{ url: string, selectors: SelectorCandidate[] }[]|null} frame
+ * @property {TargetInfo|null} target
+ * @property {string|null} value     null when hidden or not applicable
+ * @property {string|null} key
+ * @property {RedactedKind|null} redactedKind
+ * @property {{ x: number, y: number, width: number, height: number }[]} privateRects  viewport CSS px, top frame coordinates
+ * @property {{ width: number, height: number, devicePixelRatio: number }} viewport
+ */
+```
+`TargetInfo` = `{ role, name, tag, text, label, placeholder, inputType, bbox, inShadowDom, candidates:
+SelectorCandidate[] }`; `SelectorCandidate` = a pattern-format Selector before ranking (with
+`matches`/`nth`). The SW: rejects events from tabs other than the session's tab (tab/steps mode) or
+from a non-active tab (screen mode), drops events while `rec.state !== 'recording'`, calls
+`captureVisibleTab(windowId, { format: 'png' })` unless the previous capture was < 500 ms ago (then
+`reuseLast: true`, `screenshot: null`), and forwards `off/step-add`. For `navigate`, steps.js sends
+the event 1.5 s after `load`. The offscreen `step-store.js` ranks selectors, writes the instruction,
+merges (pattern-format 2), renders the image, stores the step, bumps `stepCount`.
+
+---
+
+## 6. Errors
+
+### 6.1 `ShuttleError`
+```js
+export class ShuttleError extends Error {
+  /** @param {string} code One of ERR. @param {string} message Plain English for people. */
+  constructor(code, message) { super(message); this.name = 'ShuttleError'; this.code = code; }
+}
+```
+`toErrorResponse(e)` maps a `ShuttleError` to `{ ok: false, error: { code, message } }` and anything
+else to `E_INTERNAL` / "Something went wrong. Try again." (never leaks internals). UI shows the copy
+from screens.md 13 by `code`, not `message`.
+
+### 6.2 Extension codes (`ERR`)
+| Code | Thrown by | Meaning |
+|---|---|---|
+| `E_BAD_MESSAGE` | `routeCheck` | malformed message |
+| `E_FORBIDDEN_SENDER` | `routeCheck` | sender not allowed |
+| `E_INTERNAL` | anywhere | unexpected |
+| `E_NO_MIC_PERMISSION` | popup, offscreen | permission state `prompt` |
+| `E_MIC_BLOCKED` | popup, offscreen | permission `denied` |
+| `E_NO_CAMERA` | offscreen, bubble | camera unavailable or denied |
+| `E_RESTRICTED_PAGE` | SW | tab URL restricted / injection refused |
+| `E_PICKER_CANCELLED` | recorder | desktop picker closed without a choice |
+| `E_CAPTURE_FAILED` | SW, offscreen | stream id or getUserMedia failed |
+| `E_ALREADY_RECORDING` | SW | a session exists |
+| `E_NOT_RECORDING` | offscreen | command without session / wrong `sessionId` |
+| `E_TAB_CLOSED`, `E_SOURCE_ENDED`, `E_TOO_LONG`, `E_DISK_LOW` | offscreen | stop reasons surfaced to review |
+| `E_PERMISSION_REFUSED` | popup, setup | `chrome.permissions.request` returned false |
+| `E_NOT_FOUND` | store | no such video locally |
+| `E_PREPARE_FAILED` | prepare.js | tidy or edit rendering failed |
+| `E_SERVER_UNREACHABLE` | net | network error, timeout, 5xx after retries |
+| `E_SERVER_AUTH` | net | 401 |
+| `E_SERVER_FULL` | net | 507 |
+| `E_SERVER_VERSION` | net | the server is older than the extension can use: `apiVersion` below `MIN_SERVER_API` (`src/lib/server-version.js`), or 404 on `/api/health` |
+| `E_EXTENSION_OLD` | net | the server is newer than this extension: `apiVersion` above `API_VERSION`. Copy: "Your server is newer than this copy of Shuttle. Update Shuttle to keep sending links." |
+| `E_SERVER_NOT_SHUTTLE` | net | `/api/health` answered but not `{ name: 'shuttle' }` |
+| `E_SERVER_RATE_LIMITED` | net | 429 (has `retryAt`) |
+| `E_SERVER_REJECTED` | net | other 4xx (bug: logged, not retried) |
+| `E_SERVER_CONFLICT` | net | 409 (`createVideo` answers 409 with the existing video instead of throwing) |
+| `E_AI_LIMIT` | net | 429 with server code `E_AI_LIMIT` (has `retryAt`) |
+| `E_AI_FAILED` | net | 502 with server code `E_AI_FAILED` |
+
+`src/net` attaches `retryAt` (epoch ms) as an extra property on rate-limit errors.
+
+### 6.3 Server codes (HTTP body `{ "error": { "code", "message" } }`)
+| Code | Status | When |
+|---|---|---|
+| `E_AUTH` | 401 | missing/wrong owner key |
+| `E_RATE_LIMITED` | 429 | any limiter; body adds `retryAfter` seconds, header `Retry-After` |
+| `E_BAD_REQUEST` | 400 | validation failure (message names the field) |
+| `E_NOT_FOUND` | 404 | unknown video, upload, file |
+| `E_CONFLICT` | 409 | id already exists; upload not open; part sizes inconsistent |
+| `E_TOO_LARGE` | 413 | body over its limit |
+| `E_UNSUPPORTED_TYPE` | 415 | wrong `Content-Type` for a file/part/segment |
+| `E_STORAGE_FULL` | 507 | total cap or per-video cap reached |
+| `E_AI_LIMIT` | 429 | daily transcript budget used; body adds `retryAt` |
+| `E_AI_FAILED` | 502 | Workers AI error |
+| `E_INTERNAL` | 500 | unexpected (details only in `console.error`, never in the body) |
+
+---
+
+## 7. Settings and small state (`chrome.storage`)
+
+### 7.1 `chrome.storage.local`
+| Key | Type | Writer | Notes |
+|---|---|---|---|
+| `settings` | `Settings` (16.4) | popup, options | validated by `normalizeSettings` |
+| `bubble` | `{ x: number, y: number, size: 'S'\|'M'\|'L' }` | host.js | position in viewport px from bottom-left |
+| `server` | `{ origin: string, connectedAt: number } \| null` | setup | `origin` normalized, no trailing slash |
+
+The owner key is NOT in `chrome.storage`: content scripts can read `chrome.storage.local`, so the key
+lives in the extension-origin IndexedDB store `secrets` (8.3), which page processes cannot reach. Only
+`src/net/server-config.js` reads it (through `src/store/db.js`).
+| `serverStatus` | `{ ok: boolean, code: string\|null, usage: Usage\|null, checkedAt: number }` | `src/net/server-config.js` (`checkServer()`) | popup/library notices |
+
+### 7.2 `chrome.storage.session`
+| Key | Type | Writer |
+|---|---|---|
+| `rec` | `RecState \| null` | SW (verbatim from offscreen) |
+| `progress` | `Record<videoId, JobProgress>` | SW (verbatim from offscreen) |
+| `lastError` | `{ code: string, at: number } \| null` | SW; popup clears it after showing |
+
+`JobProgress` = `{ sending: { sentBytes, totalBytes } | null, preparing: boolean, transcript: {
+done, total, state: 'running'|'limit'|'failed'|'done'|'none', retryAt: number|null } | null, edit:
+'idle'|'saving'|'saved'|'failed', server: RecState['server'], link: string|null }`.
+
+---
+
+## 8. Local storage layout
+
+### 8.1 Rules
+- All IndexedDB and OPFS access goes through `src/store/*` (policy lint).
+- The offscreen document is the only writer of media files (`original.*`, `final.*`, audio
+  segments, posters, waveforms) and of `jobs`. Pages write metadata (title, edits, step edits) and the
+  "hide more" screenshot, then send `off/kick`.
+- `navigator.storage.persist()` is requested once (welcome page); `unlimitedStorage` is granted.
+
+### 8.2 IDs
+`videoId` = `'v_' + base64url(16 random bytes)` (`newVideoId()` in `src/lib/ids.js`, created by the
+SW at start and used as the server id). `stepId` = `'s_' + base64url(8 bytes)` truncated to 10 chars.
+
+### 8.3 IndexedDB database `shuttle`, version 1 (`src/store/db.js`)
+| Store | keyPath | Indexes | Value |
+|---|---|---|---|
+| `videos` | `id` | `createdAt` | `VideoRecord` |
+| `steps` | `id` | `videoId`, `[videoId, order]` | `StepRecord` |
+| `segments` | `[videoId, n]` | `videoId` | `SegmentRecord` |
+| `parts` | `[videoId, uploadId, n]` | `[videoId, uploadId]` | `{ videoId, uploadId, n, etag, size }` |
+| `jobs` | `id` (`${videoId}:${type}` or `${videoId}:transcribe:${n}`) | `state`, `videoId` | `Job` |
+| `pending` | auto-increment | `videoId` | `{ videoId, patch: VideoPatch, at }` (link settings changed while offline) |
+| `secrets` | `name` | — | `{ name: 'ownerKey', value: string }` (only entry in v0.1) |
+
+```js
+/** @typedef {Object} VideoRecord
+ * @property {string} id
+ * @property {'video'|'steps'} kind
+ * @property {'tab'|'screen'|'camera'|null} source
+ * @property {string} title
+ * @property {boolean} titleEdited
+ * @property {number} createdAt
+ * @property {'recording'|'recovered'|'ready'} state     'recording' while live; 'recovered' after crash recovery
+ * @property {StopReason|null} stopReason
+ * @property {string[]} warnings                         e.g. 'mic-silent'
+ * @property {string|null} mimeType                      of original
+ * @property {number} durationMs                         original active duration
+ * @property {number} width
+ * @property {number} height
+ * @property {number} bytes                              original size
+ * @property {Edits} edits                               see 16.6 edits.js
+ * @property {number} editsVersion                       +1 per edit; render jobs carry it
+ * @property {number} finalEditsVersion                  editsVersion of final.* (-1 none)
+ * @property {{ width: number, height: number, devicePixelRatio: number }|null} viewport  of the first step page
+ * @property {{ origin: string, slug: string, link: string, liveUploadId: string|null, finalUploadId: string|null,
+ *              sentEditsVersion: number, hasPassword: boolean, expiresAt: string|null, allowDownload: boolean,
+ *              revoked: boolean, viewCount: number, partSize?: number, sentTitle?: string,
+ *              sentSteps?: number, sentPoster?: boolean } | null} remote
+ * @property {{ wanted: boolean, done: number, total: number, state: 'none'|'running'|'limit'|'failed'|'done' }} transcript
+ * @property {number} patternVersion                      +1 on any step change; publish jobs carry it
+ * @property {number} sentPatternVersion
+ */
+/** @typedef {Object} StepRecord  pattern-format Step fields minus `index` and `screenshot`, plus:
+ * @property {string} videoId
+ * @property {number} order            float for cheap reorder; renumbered to 1..n on save
+ * @property {string|null} shotFile    '<stepId>.webp' in OPFS steps/
+ * @property {boolean} deleted         soft delete for the 8 s undo, purged after
+ */
+/** @typedef {Object} SegmentRecord
+ * @property {string} videoId @property {number} n @property {number} startMs @property {number} durationMs
+ * @property {'pending'|'sent'|'done'|'failed'} state
+ * @property {TranscriptSegment|null} result
+ */
+```
+
+### 8.4 OPFS (extension origin, `src/store/opfs.js`)
+```
+/videos/{videoId}/original.{mp4|webm}   live recording, appended through the sync access handle worker
+/videos/{videoId}/final.{mp4|webm}      tidy or edited output (replaced atomically: write final.tmp, then move)
+/videos/{videoId}/poster.webp           640 px wide, picture 1.5 s in (not the first frame)
+/videos/{videoId}/waveform.bin          Float32Array peaks, 100 per second of original
+/videos/{videoId}/audio/{n}.wav         transcript segment (16 kHz mono WAV) until its job is done (then deleted)
+/videos/{videoId}/steps/{stepId}.webp   step screenshots (final processed image only)
+```
+`src/store/opfs.js` API: `appendOriginal(videoId, chunk: Blob): Promise<number>` (returns new size;
+uses the worker), `truncateOriginal(videoId)`, `readSlice(videoId, name, start, end): Promise<Blob>`,
+`getFile(videoId, name): Promise<File|null>`, `writeFile(videoId, name, blob)`, `moveFile(videoId,
+from, to)`, `deleteFile(videoId, name)`, `deleteVideoFiles(videoId)`, `usage(): Promise<number>`.
+Crash safety: `appendOriginal` writes with `FileSystemSyncAccessHandle.write` + `flush()` per chunk,
+so everything written before a crash survives (a `createWritable` stream would lose it).
+
+---
+
+## 9. Media pipeline
+
+### 9.1 Live upload (`src/offscreen/live-upload.js`)
+- Part size `PART_SIZE = 8 * 1024 * 1024`. Part `n` (1-based) = bytes `[(n-1)*PART_SIZE, n*PART_SIZE)` of
+  `original.*` (`partRange()` in `src/lib/parts.js`). Every part except the last is exactly
+  `PART_SIZE` (R2 rule).
+- While recording, when `appendOriginal` returns a size ≥ `n*PART_SIZE`, part `n` is read back with
+  `readSlice` and sent (`api.putPart`). Max 2 parts in flight. Confirmed parts go to the `parts`
+  store.
+- Failure: retry with `retryDelay(attempts)` = min(60 s, 1 s × 2^attempts) + up to 20% jitter;
+  `rec.server = 'offline'` after the first network failure, back to `sending` on success. Nothing is
+  lost: parts come from the file.
+- At stop: send the remaining parts including the short last part, then `completeUpload(id,
+  liveUploadId, { parts, durationMs, width, height, bytes, final: false })`. The link plays from now on.
+- Restart: `abortUpload`, delete `parts` rows, `truncateOriginal`, `startUpload` again.
+- No server, or server `full`/`auth`: no live upload; `create-remote` job runs later (9.6).
+
+### 9.2 Tidy pass (after every stop, `prepare.js`)
+MediaRecorder output has no duration and no seek index. `tidy(videoId)` remuxes `original.*` to
+`final.*` without re-encoding (mediabunny `Conversion`, `fastStart: 'in-memory'` up to 1 GB,
+`'reserve'` above), then makes `poster.webp` and `waveform.bin`. On a recovered (truncated) file it
+reads up to the last complete fragment/cluster. If there are edits, `render` runs instead (9.4).
+
+### 9.3 Sending the final file
+`send-final` job: `startUpload(id, { mimeType, hidePrevious })` → parts from `final.*` → `complete`.
+`hidePrevious` is `true` when `edits` has any cut or trim (so the untrimmed version is hidden at once,
+viewer 12.6), `false` for a plain tidy. The server deletes the previous media object on complete.
+`remote.sentEditsVersion = finalEditsVersion` on success.
+
+Trimming a video that already has a link (T-15): at the first change that removes anything, the
+review page records `remote.hide = { uploadId, minVersion: editsVersion + 1 }` and, when the server
+says `ready`, opens an upload with `hidePrevious: true` at once (the link shows "almost ready").
+When the server is `recording` or `processing`, `uploadId` stays null and the offscreen document
+opens it as soon as a copy is served (after `finish-live`, `create-remote` and `send-final`).
+`send-final` does not send a final file older than `minVersion`, sends with `hidePrevious` while
+`hide` is set, and clears it. Undoing every edit aborts the hiding upload. The page says once per
+video (`cutNoticeShown`) that people who opened the link before may have seen the whole video.
+`publish` leaves out steps inside trimmed or cut parts (`keptSteps`), re-sends the Pattern when the
+edits change, and deletes step pictures, `pattern.*`, `ai.md` and `poster.webp` that no longer
+belong. A step deleted in the review page is removed from IndexedDB and OPFS after its 8 s undo
+time (or when the next review page opens).
+
+The post-Stop tidy + re-send is invisible: the link works from Stop on (the live copy), status stays
+"Sent", `JobProgress.preparing` and `sending` are NOT set for a plain tidy re-send (only for edit
+renders and for first-time sends), the viewer keeps playing the live copy until `complete` swaps the
+object, and a failed tidy re-send is retried silently (the live copy stays valid). Cost: one extra
+copy of each video's bytes in R2 operations and upload bandwidth; no extra storage after `complete`.
+
+### 9.4 Edits (trim and cuts)
+- `Edits` = `{ trimStartMs: number, trimEndMs: number|null, cuts: { startMs: number, endMs: number }[] }`
+  in original time; normalized by `normalizeEdits()` (sorted, merged, clamped, min 1 s kept).
+- `editsVersion` starts at 0 (no edits); the tidy output has `finalEditsVersion = 0` and the same
+  timeline as `original.*`.
+- Preview: the review page plays `final.*` when `finalEditsVersion === 0` (seekable, same timeline),
+  otherwise `original.*`, skipping removed ranges with `keptRanges()` (seek on `timeupdate` +
+  `requestVideoFrameCallback`), and shows edited time with `toEdited()`.
+- Saving: the review page writes `edits` + `editsVersion+1` to IndexedDB 2 s after the last change
+  and sends `off/kick`. The offscreen `render` job (latest `editsVersion` only; an older running render
+  is aborted with `AbortController`) re-encodes the kept ranges of `original.*` into `final.tmp` with
+  mediabunny (decode → re-timestamp → encode H.264/AAC or VP9/Opus at the source bitrate; exact
+  cuts, not keyframe-snapped), moves it to `final.*`, makes a new poster, then queues `send-final`,
+  `stitch` and `publish` (step `videoMs` change).
+- `Undo all changes` = edits back to `{ 0, null, [] }` → `render` becomes a plain `tidy`.
+
+### 9.5 Transcript
+- During recording each closed audio segment is written to `audio/{n}.wav` (4.2) and a `transcribe:{n}`
+  job is queued (runs at once when online).
+- `transcribe:{n}`: `api.postSegment(id, n, blob, { startMs, durationMs })` → `SegmentRecord.result`
+  (cue times already in original time) → delete the audio file.
+- `stitch` (after all segments are done, and after every render): `stitchSegments()` →
+  `mapTranscript(…, edits)` → `PUT files/transcript.json` and `PUT files/captions.vtt` (from `toVtt()`).
+- `E_AI_LIMIT`: job state `waiting`, `runAfter = retryAt`; `progress.transcript.state = 'limit'`.
+
+### 9.6 Job queue (`src/offscreen/jobs.js`)
+`Job` = `{ id, videoId, type: JobType, state: 'pending'|'running'|'waiting'|'failed'|'done', attempts,
+runAfter: number, version: number, error: { code, message } | null }`.
+`JobType` = `'create-remote'|'finish-live'|'tidy'|'render'|'send-final'|'transcribe'|'stitch'|'publish'|'patch'|'delete-remote'`.
+
+| Job | Needs server | Runs after | Does |
+|---|---|---|---|
+| `create-remote` | yes | `delete-remote` of the same video | For a video recorded without a reachable server (the server could not be reached at the start, or none was connected: "Send link"). First, when the video has no transcript parts (none were cut while recording), cuts them from `original.*`'s audio like a live recording's (16 kHz mono WAV, 30 s, `audio/{n}.wav` + `segments` rows, stored when all are written; no audio: none). Then `POST /api/videos` with the local id (idempotent: 409 with same id → `GET`), a new upload of `final.*` when present else `original.*` (progress in `JobProgress.sending`), `transcribe` for every part not done (`stitch` when all are), `publish`. Run again after a restart, it sends the file again in a new upload |
+| `finish-live` | yes | stop | remaining parts + complete of the live upload |
+| `tidy` | no | stop | 9.2 |
+| `render` | no | edit saved | 9.4 |
+| `send-final` | yes | `tidy`/`render`, `create-remote` | 9.3 |
+| `transcribe` | yes | segment closed | 9.5 |
+| `stitch` | yes | all `transcribe` done; `render` | 9.5 |
+| `publish` | yes | stop (steps), step edit, title change, `stitch`, `render` | sends `pattern.json`, `pattern.md`, `ai.md`, step images (only changed), deletes removed step images, `poster.webp`; `PATCH` title |
+| `patch` | yes | link setting changed offline | applies `pending` rows in order |
+| `delete-remote` | yes | local delete; "Cancel" when the server could not be reached | `DELETE /api/videos/{id}` (404 = done) |
+
+"Cancel" (`off/send` with `cancel: true`) while `create-remote` is open or failed: the running
+upload stops (the part on the wire is aborted), the video's `create-remote`, `send-final`,
+`transcribe`, `stitch`, `publish` and `patch` jobs and its `pending` rows are deleted, the handler
+ends at its next step, the video is deleted on the server (or `delete-remote` is queued when the
+server cannot be reached; a new `create-remote` waits for it) and `remote` is set to null. Parts
+already transcribed are kept and re-sent with `stitch` on the next send. The pages read the jobs
+(`listJobs`) and decide with `sendState()` (`src/lib/send-state.js`) whether to show "Send link",
+the progress with "Cancel", or what a stuck send needs.
+
+Rules: one job per `id`; queueing an existing pending job bumps its `version` instead of duplicating;
+jobs with `E_SERVER_AUTH`/`E_SERVER_FULL`/`E_SERVER_VERSION`/`E_EXTENSION_OLD` go to `waiting` until `off/kick` (setup and
+library send it); network errors back off with `retryDelay`; `E_SERVER_REJECTED` → `failed` (shown
+with "Try again"). The offscreen document reports `sw/lifecycle jobs-pending` so the SW keeps it
+alive, and `sw/offscreen-idle` 60 s after the queue is empty and no session is live. On
+`runtime.onStartup` the SW opens the offscreen document when the `jobs` store has non-done jobs.
+
+---
+
+## 10. Server HTTP API (complete)
+
+### 10.1 `server/wrangler.toml` (template)
+```toml
+name = "shuttle"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true          # every response goes through the Worker so headers apply
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "shuttle-videos"   # setup may add a suffix if taken
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shuttle"
+database_id = "REPLACED_BY_SETUP"
+migrations_dir = "migrations"
+
+[ai]
+binding = "AI"
+
+[[ratelimits]]
+name = "RL_API"
+namespace_id = "1001"
+simple = { limit = 600, period = 60 }
+
+[[ratelimits]]
+name = "RL_AUTH_FAIL"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "RL_UNLOCK"
+namespace_id = "1003"
+simple = { limit = 5, period = 60 }
+
+[[ratelimits]]
+name = "RL_UNLOCK_IP"
+namespace_id = "1004"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "RL_PUBLIC"
+namespace_id = "1005"
+simple = { limit = 300, period = 60 }
+
+[triggers]
+crons = ["17 3 * * *"]
+
+[vars]
+APP_VERSION = "0.1.0"
+MAX_TOTAL_BYTES = "9000000000"      # stays under the 10 GB free R2 storage
+MAX_VIDEO_BYTES = "4000000000"
+AI_DAILY_SECONDS = "12600"          # 210 min of the ~214 free Whisper minutes a day
+PASSWORD_ITERATIONS = "600000"      # client-side PBKDF2 the gate page and the extension must use (13.2)
+# secrets (wrangler secret put): OWNER_KEY, COOKIE_SECRET, PASSWORD_PEPPER
+```
+
+### 10.2 Conventions
+- Owner API under `/api/`, JSON bodies `application/json; charset=utf-8` unless noted; responses
+  JSON with the API headers (14.2). IDs in paths are validated by regex before any lookup (bad → 404).
+- Auth: `Authorization: Bearer shk_<43 base64url chars>`. Never in URLs, cookies or bodies.
+- Order of checks for `/api/*` (except `/api/health`): `RL_API` by IP → `Origin` check (a request
+  with an `Origin` that starts with `http://` or `https://` gets 403 `E_AUTH`; extension requests
+  carry `chrome-extension://…` or none) → owner key → handler.
+- No CORS: the server never sends `Access-Control-*` headers; `OPTIONS` → 405. The extension reaches
+  the server through the host permission granted at setup.
+- `VideoInfo` (every video in responses):
+```json
+{
+  "id": "v_…", "slug": "…22…", "link": "https://{host}/v/{slug}", "kind": "video",
+  "title": "…", "status": "recording|processing|ready",
+  "mimeType": "video/mp4", "bytes": 0, "durationMs": 0, "width": 0, "height": 0,
+  "hasPoster": false, "hasTranscript": false, "hasPattern": false, "stepCount": 0,
+  "hasPassword": false, "expiresAt": null, "allowDownload": false, "revoked": false,
+  "viewCount": 0, "createdAt": "…", "updatedAt": "…"
+}
+```
+  `link` uses the request's own origin. `status`: `recording` = no complete media yet; `processing` = an
+  open upload with `hidePrevious`, or a `steps` video without `pattern.json`; `ready` otherwise.
+
+### 10.3 Owner endpoints
+| Method, path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/health` (no auth, no Origin check) | — | 200 `{ "name": "shuttle", "version": "0.1.0", "apiVersion": 1 }` | — |
+| `GET /api/me` | — | 200 `{ "apiVersion": 1, "usage": { "bytes", "videos", "capBytes", "maxVideoBytes" }, "ai": { "secondsToday", "dailySeconds", "resetAt" }, "limits": { "partSize": 8388608, "maxDurationMs": 7200000 } }` | 401, 429 |
+| `POST /api/videos` | `{ "id": "v_…", "title": string 1–120, "kind": "video"\|"steps", "media": { "mimeType": "video/mp4"\|"video/webm" } \| null, "link": { "password": LinkKey\|null, "expiresAt": iso\|null, "allowDownload": bool } }` (`LinkKey` in 13.2) | 201 `{ "video": VideoInfo, "upload": { "uploadId", "partSize" } \| null }` (`upload` when `media` given) | 400, 409 (id exists: body has `video`), 507 |
+| `GET /api/videos?cursor={c}&limit={1–100, default 50}` | — | 200 `{ "videos": VideoInfo[], "nextCursor": string\|null }` newest first; cursor = opaque base64url of `created_at,id` | 400 |
+| `GET /api/videos/{id}` | — | 200 `VideoInfo` | 404 |
+| `PATCH /api/videos/{id}` | any of `{ "title", "password": LinkKey\|null, "expiresAt": iso in (now, now+10y]\|null, "allowDownload": bool }`; at least one key; unknown keys → 400 | 200 `VideoInfo`. Password set/removed bumps `password_version` | 400, 404 |
+| `POST /api/videos/{id}/revoke` | — | 200 `VideoInfo` (`revoked: true`) | 404 |
+| `POST /api/videos/{id}/link` | — | 200 `VideoInfo` with a new slug; old slug moved to `retired_slugs`; `revoked: false` | 404 |
+| `DELETE /api/videos/{id}` | — | 204. Aborts open uploads, deletes every R2 object under `videos/{id}/`, all rows (cascade) and its `retired_slugs` | 404 |
+
+### 10.4 Files (derived documents)
+`PUT /api/videos/{id}/files/{name}` with the raw body; `DELETE /api/videos/{id}/files/{name}` → 204.
+The server sets `Content-Type` from this table, never from the request (a mismatched request
+`Content-Type` → 415):
+
+| `name` | Request type | Max | Server check |
+|---|---|---|---|
+| `poster.webp` | `image/webp` | 512 KiB | RIFF/WEBP magic bytes |
+| `captions.vtt` | `text/vtt` | 2 MiB | UTF-8, starts with `WEBVTT` |
+| `transcript.json` | `application/json` | 4 MiB | `{ version: 1, language: string ≤ 16, durationMs: int, cues: [{ startMs, endMs, text ≤ 2000 }] ≤ 20 000 }` |
+| `pattern.json` | `application/json` | 2 MiB | `schema === "shuttle.pattern"`, `schemaVersion === 1`, `steps` array ≤ 300, each `instruction` string ≤ 300, `screenshot` null or `^steps/step-\d{2,3}\.webp$`; sets `step_count`, `has_pattern` |
+| `pattern.md` | `text/markdown` | 1 MiB | UTF-8 |
+| `ai.md` | `text/markdown` | 2 MiB | UTF-8 |
+| `steps/step-{nn}.webp` (`^steps/step-\d{2,3}\.webp$`) | `image/webp` | 1 MiB | magic bytes |
+
+Success: 200 `{ "name": "…", "bytes": n }`. Errors: 400 (bad name/shape), 404, 413, 415, 507. Each
+PUT updates `files` and the storage total.
+
+### 10.5 Media uploads (R2 multipart through the Worker's binding)
+| Method, path | Request | Success | Errors |
+|---|---|---|---|
+| `POST /api/videos/{id}/uploads` | `{ "mimeType": "video/mp4"\|"video/webm", "hidePrevious": bool }` | 201 `{ "uploadId": "u_…22…", "partSize": 8388608 }`; aborts any other open upload of this video; `hidePrevious` → status `processing` | 400, 404, 507 |
+| `PUT /api/videos/{id}/uploads/{uploadId}/parts/{n}` | body `application/octet-stream`, `Content-Length` required, 1 ≤ size ≤ partSize, n 1–10 000 | 200 `{ "partNumber": n, "etag": "…" }`; re-sending `n` replaces it | 400, 404, 409 (upload not open), 411, 413, 507 (would pass `MAX_VIDEO_BYTES` or `MAX_TOTAL_BYTES`) |
+| `GET /api/videos/{id}/uploads/{uploadId}` | — | 200 `{ "uploadId", "state": "open"\|"complete"\|"aborted", "parts": [{ "partNumber", "etag", "size" }] }` | 404 |
+| `POST /api/videos/{id}/uploads/{uploadId}/complete` | `{ "parts": [{ "partNumber", "etag" }] (all received, ascending), "durationMs": int ≤ 7 260 000, "width": int, "height": int, "bytes": int, "final": bool }` | 200 `VideoInfo`. Completes the R2 upload, sets `media_key`, deletes the previous media object, status `ready` | 400, 404, 409 (missing parts, non-uniform sizes, not open) |
+| `DELETE /api/videos/{id}/uploads/{uploadId}` | — | 204; status back to `ready` if media exists, else `recording` | 404 |
+
+Part bodies are streamed into `multipartUpload.uploadPart(n, request.body)` (no buffering in the
+Worker). Received parts are recorded in `upload_parts`.
+
+### 10.6 Transcription
+| Method, path | Request | Success | Errors |
+|---|---|---|---|
+| `POST /api/videos/{id}/segments/{n}?startMs={int}&durationMs={int ≤ 35 000}` | body `audio/wav` only: RIFF/WAVE, PCM 16-bit, mono, 16 000 Hz (header checked, else 415), ≤ 1.2 MB, n 0–999 | 200 `TranscriptSegment` `{ "n", "startMs", "durationMs", "language", "text", "cues": [{ "startMs", "endMs", "text" }] }` with cue times absolute (`startMs` + local) | 400, 404, 413, 415, 429 `E_AI_LIMIT` (`retryAt` = next 00:00 UTC), 502 `E_AI_FAILED` |
+| `GET /api/videos/{id}/segments` | — | 200 `{ "segments": TranscriptSegment[] }` from `transcript-raw/` | 404 |
+| `DELETE /api/videos/{id}/segments[?ranges=startMs-endMs,…]` | up to 100 ranges, `endMs > startMs` | 204; deletes the raw transcript parts (R2 `transcript-raw/{n}.json` and the `segments` rows) that overlap a range, or all of them without `ranges`; called after a trim or cut so cut speech does not stay on the server | 400, 404 |
+
+Handler: budget check (`ai_usage.seconds + ceil(durationMs/1000) > AI_DAILY_SECONDS` → 429) →
+`env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio: base64(body), task: 'transcribe',
+vad_filter: true })` → map `segments[].start/end` (s) to ms → store `transcript-raw/{n}.json` → add
+seconds to `ai_usage` → row in `segments`. An AI error whose message mentions the daily allocation
+maps to `E_AI_LIMIT`. Empty result → `{ text: "", cues: [] }`.
+
+### 10.7 Public routes (no auth)
+Common gate for every `/v/{slug}…` route, in order:
+1. `RL_PUBLIC` by IP (429 page / 429 JSON-less text for sub-resources).
+2. `slug` must match `^[A-Za-z0-9_-]{22}$` else 404.
+3. Look up `videos.slug`; not found → `retired_slugs` hit → 410 "turned off" page; else 404 page.
+4. `revoked_at` set → 410 "turned off"; `expires_at ≤ now` → 410 "stopped working".
+5. Password set and no valid unlock cookie (13.3) → HTML route: gate page (200); sub-resource: 401
+   with empty body.
+6. `status !== 'ready'` → HTML route: "almost ready" page (200); sub-resource: 503 `Retry-After: 15`.
+
+| Method, path | Response |
+|---|---|
+| `GET /v/{slug}` | 200 viewer HTML (screens.md 12.1/12.2) or a state page |
+| `POST /v/{slug}/unlock` | form `key=…` (`application/x-www-form-urlencoded`, ≤ 1 KiB; `key` = base64url of the 32-byte PBKDF2 output the gate page derived in the browser, 13.2; bad format → 400 gate page). Order: `Origin` must equal the server origin (else 403) → `RL_UNLOCK` key `ip:slug` and `RL_UNLOCK_IP` key `ip` (429 gate page with "Too many tries…", `Retry-After: 60`) → D1 lockout check (≥ 50 failures in the current 15-min window → 429 "locked" page) → verifier compare (one SHA-256, no PBKDF2 on the server). Right: 303 `Location: /v/{slug}` + cookie. Wrong: 401 gate page with error; failure counted |
+| `GET /v/{slug}/media` | R2 object of `media_key`; supports one `Range` (`bytes=a-b`, `a-`, `-n`) → 206 with `Content-Range`; no Range → 200; unsatisfiable → 416; multiple ranges → 200 full. Headers: `Content-Type` stored type, `Accept-Ranges: bytes`, `Content-Length`, `Content-Disposition: inline`, `Cache-Control: private, no-store` |
+| `GET /v/{slug}/download` | 404 unless `allow_download`; else 200 full object, `Content-Disposition: attachment; filename="{ascii safe title}.{ext}"; filename*=UTF-8''{percent-encoded title}.{ext}` |
+| `GET /v/{slug}/poster.webp`, `/captions.vtt`, `/transcript.json`, `/pattern.json`, `/pattern.md`, `/ai.md`, `/steps/step-{nn}.webp` | the file from `files/`, 404 if absent; types from 10.4; `Cache-Control: private, no-store`; text types add `Content-Security-Policy: default-src 'none'; sandbox` |
+| `POST /v/{slug}/view` | 204; `Origin` must match; counts a view (13.4); no body |
+| `GET /assets/{hash}/{file}` | static from `ASSETS` (`viewer.js`, `player.js`, `viewer.css`, `tokens.css`, `base.css`, `shuttle.css`, `icons/*.svg`; the files sit in `public/assets/v1/`); `{hash}` must equal `ASSET_VERSION` in `server/src/viewer/asset-version.js`, a hash of every file there written by `npm run sync-ui`; any other value, including the old `v1`, is a 404; `Cache-Control: public, max-age=31536000, immutable` |
+| `GET /robots.txt` | `User-agent: *\nDisallow: /` |
+| `GET /` and anything else | 404 page "This link doesn't work" |
+
+### 10.8 Scheduled (`17 3 * * *` UTC)
+Delete `views` and `view_salts` older than 1 day; abort `uploads` open for more than 24 h (and the R2
+multipart); delete `unlock_failures` older than 1 day; delete `ai_usage` older than 7 days. Also an R2
+lifecycle rule (set by setup) aborts incomplete multipart uploads after 1 day.
+
+### 10.9 Setup and deploy scripts (`server/scripts/*.mjs`, node only, no deps but `wrangler`)
+`npm run setup` (idempotent):
+1. `npx wrangler whoami`; if not signed in, run `npx wrangler login`.
+2. Find the bucket and database: the names in `wrangler.local.toml` first; else D1 `shuttle` by name
+   (`wrangler d1 list --json`) and, when it exists, the one bucket named `shuttle-videos` or
+   `shuttle-videos-xxxxxx` (several: stop and ask for `--bucket=NAME`). Create what is missing: R2
+   bucket `shuttle-videos` (if the name is taken in the account by something else, add a random
+   6-char suffix), D1 `shuttle`. Add lifecycle rule "abort incomplete multipart uploads after 1 day".
+3. Write `server/wrangler.local.toml` (gitignored) = the current `wrangler.toml` with the real
+   `database_id` and bucket name (rewritten on every run).
+4. `wrangler d1 migrations apply shuttle --remote --force -c wrangler.local.toml` (applies only the
+   migrations not applied yet; `--force` so no prompt can skip them).
+5. Generate `OWNER_KEY` (`shk_` + base64url(32 random bytes)), `COOKIE_SECRET` and `PASSWORD_PEPPER`
+   (base64url(32 bytes)) only if they are not set yet (or `--new-key` for `OWNER_KEY`); set each with
+   `wrangler secret put NAME` via stdin, never as a command-line argument; never write them to disk.
+   If `wrangler secret list` fails for any reason but "Worker not found", stop and set none.
+6. `node scripts/sync-ui.mjs` copies `../src/ui/tokens.css`, `base.css`, `shuttle.css` and
+   `../icons/*.svg` into `public/assets/v1/` and writes `src/viewer/asset-version.js` (both committed;
+   skipped when the server folder is on its own).
+7. `wrangler deploy -c wrangler.local.toml`; read the `workers.dev` URL from the output.
+8. `GET {url}/api/health` until 200 (max 30 s).
+9. Print once:
+```
+Shuttle server is ready.
+Server address: https://shuttle.acme.workers.dev
+Owner key:      shk_…   (shown once; keep it secret)
+Paste both into Shuttle > Set up your server.
+```
+`npm run update` = steps 1–4 and 6–8 (`setup.mjs --deploy-only`) but creates nothing and sets no
+lifecycle rule or secret. It trusts a complete `wrangler.local.toml` without listing the account; without
+one it finds D1 `shuttle` and the bucket by name as in step 2. No Shuttle database, or a bucket that is
+not in the account, stops it with what to run. Migrations run before `wrangler deploy`; a failed
+migration stops the update before deploy. `npm run deploy` is the same script (the word "deploy" is
+banned in UI copy, so docs say `update`). `npm run dev` = `scripts/dev.mjs`: `wrangler dev` with `wrangler.local.toml` (falls back to
+`wrangler.toml` with local D1/R2) and local-only secrets in `.dev.vars`. There is no "Deploy to Cloudflare"
+button in 0.1.0: setup is the one way to make a server.
+
+---
+
+## 11. D1 schema (`server/migrations/0001_init.sql`)
+```sql
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE videos (
+  id               TEXT PRIMARY KEY CHECK (id GLOB 'v_*' AND length(id) = 24),
+  slug             TEXT NOT NULL UNIQUE CHECK (length(slug) = 22),
+  kind             TEXT NOT NULL CHECK (kind IN ('video', 'steps')),
+  title            TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+  status           TEXT NOT NULL CHECK (status IN ('recording', 'processing', 'ready')),
+  media_key        TEXT,
+  media_type       TEXT CHECK (media_type IN ('video/mp4', 'video/webm')),
+  media_bytes      INTEGER NOT NULL DEFAULT 0,
+  files_bytes      INTEGER NOT NULL DEFAULT 0,
+  duration_ms      INTEGER NOT NULL DEFAULT 0,
+  width            INTEGER NOT NULL DEFAULT 0,
+  height           INTEGER NOT NULL DEFAULT 0,
+  has_poster       INTEGER NOT NULL DEFAULT 0,
+  has_transcript   INTEGER NOT NULL DEFAULT 0,
+  has_pattern      INTEGER NOT NULL DEFAULT 0,
+  step_count       INTEGER NOT NULL DEFAULT 0,
+  password_verifier TEXT,              -- base64url SHA-256(derived key || PASSWORD_PEPPER), 32 bytes
+  password_salt    TEXT,               -- base64url, 16 bytes
+  password_iter    INTEGER,
+  password_version INTEGER NOT NULL DEFAULT 0,
+  expires_at       INTEGER,            -- epoch ms
+  revoked_at       INTEGER,            -- epoch ms
+  allow_download   INTEGER NOT NULL DEFAULT 0,
+  view_count       INTEGER NOT NULL DEFAULT 0,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL
+);
+CREATE INDEX videos_by_created ON videos (created_at DESC, id);
+
+CREATE TABLE retired_slugs (
+  slug       TEXT PRIMARY KEY,
+  video_id   TEXT NOT NULL REFERENCES videos (id) ON DELETE CASCADE,
+  retired_at INTEGER NOT NULL
+);
+
+CREATE TABLE uploads (
+  id            TEXT PRIMARY KEY CHECK (id GLOB 'u_*' AND length(id) = 24),
+  video_id      TEXT NOT NULL REFERENCES videos (id) ON DELETE CASCADE,
+  r2_key        TEXT NOT NULL,
+  r2_upload_id  TEXT NOT NULL,
+  mime_type     TEXT NOT NULL,
+  hide_previous INTEGER NOT NULL,
+  state         TEXT NOT NULL CHECK (state IN ('open', 'complete', 'aborted')),
+  created_at    INTEGER NOT NULL
+);
+CREATE INDEX uploads_by_video ON uploads (video_id, state);
+
+CREATE TABLE upload_parts (
+  upload_id TEXT NOT NULL REFERENCES uploads (id) ON DELETE CASCADE,
+  n         INTEGER NOT NULL CHECK (n BETWEEN 1 AND 10000),
+  etag      TEXT NOT NULL,
+  size      INTEGER NOT NULL,
+  PRIMARY KEY (upload_id, n)
+);
+
+CREATE TABLE files (
+  video_id TEXT NOT NULL REFERENCES videos (id) ON DELETE CASCADE,
+  name     TEXT NOT NULL,
+  bytes    INTEGER NOT NULL,
+  PRIMARY KEY (video_id, name)
+);
+
+CREATE TABLE segments (
+  video_id    TEXT NOT NULL REFERENCES videos (id) ON DELETE CASCADE,
+  n           INTEGER NOT NULL CHECK (n BETWEEN 0 AND 999),
+  start_ms    INTEGER NOT NULL,
+  duration_ms INTEGER NOT NULL,
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (video_id, n)
+);
+
+CREATE TABLE views (
+  video_id TEXT NOT NULL REFERENCES videos (id) ON DELETE CASCADE,
+  day      TEXT NOT NULL,             -- 'YYYY-MM-DD' UTC
+  visitor  TEXT NOT NULL,             -- hex HMAC, 32 chars
+  PRIMARY KEY (video_id, day, visitor)
+);
+
+CREATE TABLE view_salts (
+  day  TEXT PRIMARY KEY,
+  salt TEXT NOT NULL                  -- base64url, 32 random bytes
+);
+
+CREATE TABLE unlock_failures (
+  video_id     TEXT NOT NULL REFERENCES videos (id) ON DELETE CASCADE,
+  window_start INTEGER NOT NULL,      -- epoch ms floored to 15 min
+  count        INTEGER NOT NULL,
+  PRIMARY KEY (video_id, window_start)
+);
+
+CREATE TABLE ai_usage (
+  day     TEXT PRIMARY KEY,
+  seconds INTEGER NOT NULL
+);
+```
+Storage total = `SUM(media_bytes + files_bytes)` over videos + `SUM(size)` of parts of open uploads.
+All queries use bound parameters (`prepare(…).bind(…)`); no string-built SQL.
+
+---
+
+## 12. R2 key layout (bucket private; no `r2.dev` URL, no custom domain on the bucket)
+```
+videos/{videoId}/media/{uploadId}.{mp4|webm}      one complete object at a time (+ one open upload)
+videos/{videoId}/files/poster.webp
+videos/{videoId}/files/captions.vtt
+videos/{videoId}/files/transcript.json
+videos/{videoId}/files/pattern.json
+videos/{videoId}/files/pattern.md
+videos/{videoId}/files/ai.md
+videos/{videoId}/files/steps/step-{nn}.webp
+videos/{videoId}/transcript-raw/{n}.json
+```
+`httpMetadata.contentType` is set by the server from 10.4/10.5. Keys are built only from validated ids
+and allowlisted names (no user text in keys).
+
+---
+
+## 13. Secrets, passwords, cookies, views (`server/src/auth.js`, `password.js`, `views.js`)
+
+### 13.1 Owner key
+Format `^shk_[A-Za-z0-9_-]{43}$` (checked first; bad format → 401 without hashing). Compare:
+`crypto.subtle.timingSafeEqual(SHA-256(given), SHA-256(env.OWNER_KEY))`. On failure: `RL_AUTH_FAIL`
+`limit({ key: ip })`; when that reports over the limit → 429 `E_RATE_LIMITED` instead of 401.
+
+### 13.2 Link passwords
+Client-side stretching: the slow PBKDF2 runs in the browser (extension or viewer), never in the Worker
+(Workers Free allows 10 ms CPU per request). The plaintext password never reaches the server.
+- Normalization (before deriving, both sides): `normalizePassword(p) = p.normalize('NFC').replace(/[\s-]/g, '').toLowerCase()`;
+  after it 8–128 chars. The extension generates 12 chars from `23456789abcdefghjkmnpqrstuvwxyz`
+  (≈ 59 bits) with `crypto.getRandomValues` (rejection sampling).
+- Derivation: `key = PBKDF2-SHA256(normalizePassword(p), salt, 600 000 iterations, 32 bytes)` with
+  WebCrypto `deriveBits`. `salt` = 16 random bytes per password, made by the extension.
+- `LinkKey` (what the extension sends in `POST /api/videos` `link.password` and `PATCH` `password`):
+  `{ "salt": base64url(16 bytes), "iterations": 600000, "key": base64url(32 bytes) }`. The server
+  rejects other iterations or lengths (400). `null` removes the password.
+- Storage: `password_salt`, `password_iter`, `password_verifier = base64url(SHA-256(keyBytes ‖ pepperBytes))`
+  where `PASSWORD_PEPPER` is a Worker secret (32 random bytes, base64url). Set/remove bumps
+  `password_version`.
+- Gate page: carries the salt and iterations in `data-salt` and `data-iterations` on the form (they are
+  not secret: guessing still needs the server, which rate-limits). `viewer.js` derives the key on
+  submit (button "Checking…", `aria-busy`) and posts `key=`. Without JavaScript the gate shows
+  "This video needs JavaScript to check the password." (`<noscript>`).
+- Verify (`/unlock`): limiters and lockout first (no hashing of any kind before them), then one
+  SHA-256 and `crypto.subtle.timingSafeEqual` against `password_verifier`.
+- Both `src/lib/password.js` (`deriveLinkKey`) and `viewer.js` are unit-tested against Node's
+  `crypto.pbkdf2Sync` with the same inputs, so the two implementations cannot drift.
+
+### 13.3 Unlock cookie
+- Name `shuttle_unlock`; attributes `Path=/v/{slug}; HttpOnly; Secure; SameSite=Lax; Max-Age={s}` where
+  `s = min(43 200, (expires_at - now)/1000)`.
+- Value `v1.{exp}.{pv}.{sig}`: `exp` epoch seconds, `pv` = `password_version`, `sig` =
+  base64url(HMAC-SHA256(`COOKIE_SECRET`, `"v1|" + videoId + "|" + slug + "|" + pv + "|" + exp`)).
+- Valid when: format matches, `exp > now`, `pv === password_version`, signature equal by
+  `timingSafeEqual`. A new slug, a new password, or removal of the password invalidates it.
+- `localhost` dev: `Secure` is still set (browsers accept it on `http://localhost`).
+
+### 13.4 View counts without tracking
+- On `POST /v/{slug}/view`: `day` = UTC date; `salt` = `view_salts[day]` (created with 32 random bytes
+  on first use); `prefix` = IPv4 /24 or IPv6 /48 of `CF-Connecting-IP`; `visitor` =
+  hex(HMAC-SHA256(salt, videoId + "|" + prefix))[0..32]. `INSERT OR IGNORE INTO views`; when a row
+  was inserted, `view_count = view_count + 1`.
+- Salts and view rows are deleted after 1 day (10.8), so yesterday's visitors cannot be linked to
+  today's. No raw IP, user agent or cookie is stored. The owner's own extension does not call it.
+
+---
+
+## 14. Rate limits, headers, CSP
+
+### 14.1 Rate limits (Workers Rate Limiting binding; per Cloudflare location, approximate)
+| Limiter | Key | Limit | Applied to |
+|---|---|---|---|
+| `RL_API` | IP | 600 / 60 s | every `/api/*` request except health |
+| `RL_AUTH_FAIL` | IP | 10 / 60 s | each failed owner-key check |
+| `RL_UNLOCK` | `ip:slug` | 5 / 60 s | each unlock attempt, before hashing |
+| `RL_UNLOCK_IP` | IP | 20 / 60 s | each unlock attempt, before hashing |
+| `RL_PUBLIC` | IP | 300 / 60 s | every `/v/*` request |
+| D1 lockout | video | 50 failures / 15 min | unlock, before hashing |
+| AI budget | server | `AI_DAILY_SECONDS` / UTC day | `/segments` |
+| Storage | server | `MAX_TOTAL_BYTES`, `MAX_VIDEO_BYTES` | create, parts, files |
+
+### 14.2 Headers (`server/src/headers.js`, applied to every response)
+| Header | Value | On |
+|---|---|---|
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | all (skipped on `http://localhost`) |
+| `X-Content-Type-Options` | `nosniff` | all |
+| `Referrer-Policy` | `no-referrer` | all |
+| `X-Frame-Options` | `DENY` | all |
+| `Cross-Origin-Opener-Policy` | `same-origin` | all |
+| `Cross-Origin-Resource-Policy` | `same-origin` | all |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), display-capture=(), payment=(), usb=()` | all |
+| `X-Robots-Tag` | `noindex, nofollow` | all |
+| `Cache-Control` | `no-store` | HTML, `/api/*`, unlock |
+| `Cache-Control` | `private, no-store` | media, files |
+| `Vary` | `Cookie` | `/v/*` |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'` | `/api/*` |
+| `Content-Security-Policy` | viewer CSP below | HTML pages |
+| `Content-Security-Policy` | `default-src 'none'; sandbox` | md, json, vtt files |
+
+Viewer page CSP (exact):
+```
+default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self';
+connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none';
+manifest-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'
+```
+HTML is built with `server/src/html.js`: every `${}` value is escaped (`& < > " '`), URLs in
+attributes come only from server-built paths, and nothing user-written goes into `<script>`, `<style>`,
+event handlers or `href`/`src` except as escaped text. Step page URLs are shown as text, never as links.
+
+---
+
+## 15. Manifest (`manifest.json`, final)
+```json
+{
+  "manifest_version": 3,
+  "name": "Shuttle",
+  "short_name": "Shuttle",
+  "version": "0.1.0",
+  "description": "Record your screen, trim, and send a private link with a transcript and a step-by-step guide.",
+  "minimum_chrome_version": "120",
+  "incognito": "not_allowed",
+  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "permissions": ["activeTab", "scripting", "storage", "offscreen", "tabCapture", "desktopCapture", "downloads", "unlimitedStorage"],
+  "optional_host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "src/sw/service-worker.js", "type": "module" },
+  "action": { "default_popup": "src/popup/popup.html", "default_title": "Shuttle", "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png" } },
+  "options_page": "src/options/options.html",
+  "commands": {
+    "toggle-recording": { "suggested_key": { "default": "Alt+Shift+R" }, "description": "Start or stop recording" },
+    "toggle-pause": { "suggested_key": { "default": "Alt+Shift+P" }, "description": "Pause or resume recording" }
+  },
+  "web_accessible_resources": [{
+    "resources": ["src/page/frames/*", "src/page/components/*", "src/page/steps-core.js", "src/ui/*.css", "icons/*.svg"],
+    "matches": ["<all_urls>"],
+    "use_dynamic_url": true
+  }],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https: http://localhost:8787 http://127.0.0.1:8787; worker-src 'self'; style-src 'self'; font-src 'none'"
+  }
+}
+```
+- Host permission for the user's server origin is requested at setup with
+  `chrome.permissions.request({ origins: [origin + '/*'] })` (covered by `optional_host_permissions`).
+  `<all_urls>` is asked once, at the first tab-mode Record with the camera or Capture steps on (3.6),
+  or from the options switch.
+- `connect-src https:` is the widest the manifest can state for a server address chosen at run time;
+  the real fence is the policy lint (fetch only in `src/net/**`) and `src/net` refusing any origin but
+  the configured one (threat model T-14).
+- `steps-core.js` imports nothing (Chrome refuses imports inside it under `use_dynamic_url`): it
+  carries a verbatim copy of the shared rule blocks of `src/lib/redact.js` and `src/lib/selectors.js`
+  (`test/unit/steps-core-parity.test.js` compares them), so those files are not web-accessible.
+- `src/page/steps.js` is a classic content script that only does
+  `import(chrome.runtime.getURL('src/page/steps-core.js'))`; `host.js` is a classic script with no
+  imports.
+
+---
+
+## 16. Shared definitions (fully specified; builders code against these)
+
+### 16.1 `src/shared/protocol.js`
+Exports: `PROTOCOL_VERSION = 1`; `TARGET = { SW: 'sw', OFFSCREEN: 'offscreen', PAGE: 'page' }`;
+`MSG` with one constant per type in 5.2 (`MSG.REC_START = 'sw/rec-start'`, `MSG.OPEN_RECORDER`,
+`MSG.REC_STATE`, `MSG.PROGRESS`, `MSG.STEP_EVENT`, `MSG.INJECT_UI`, `MSG.FOCUS_RECORDING`,
+`MSG.ENSURE_OFFSCREEN`, `MSG.OFFSCREEN_IDLE`, `MSG.LIFECYCLE`, `MSG.REC_BEGIN = 'off/rec-begin'`,
+`MSG.COUNTDOWN_DONE`, `MSG.COUNTDOWN_CANCEL`, `MSG.COMMAND`, `MSG.STEP_ADD`, `MSG.KICK`, `MSG.RETRY`,
+`MSG.DELETE_VIDEO`, `MSG.RECOVER`, `MSG.PING`, `MSG.UI_MOUNT = 'page/ui-mount'`, `MSG.UI_UPDATE`,
+`MSG.UI_UNMOUNT`, `MSG.STEPS_START`, `MSG.STEPS_STOP`); `ERR` (6.2); `ShuttleError`;
+`errorResponse(code, message)`; `toErrorResponse(e)`; `makeMessage(target, type, fields)`;
+`senderKind(sender, env): SenderKind`; `routeCheck(msg, sender, target, env): null | ErrorResponse | { ok: true }`;
+validators `isSessionId`, `isVideoId`, `isRecOptions`, `isRecState`, `isStepEvent`, `isCommand`,
+`isJobType`. `env` = `{ extensionId: string, swUrl: string }`. A table `ALLOWED_SENDERS[type]` lists
+sender kinds per 5.2 and `FIELDS[type]` lists exact field validators.
+
+### 16.2 `src/shared/types.js` (JSDoc typedefs only)
+`RecOptions` = `{ kind: 'video'|'steps', source: 'tab'|'screen'|'camera'|null, camera: boolean,
+cameraDeviceId: string|null, mic: boolean, micDeviceId: string|null, tabAudio: boolean, captureSteps:
+boolean, quality: 'standard'|'high'|'highest', countdown: boolean }`; `RecState` (3.2); `JobProgress`,
+`Job`, `JobType` (7.2, 9.6); `StepEvent`, `TargetInfo`, `SelectorCandidate` (5.4); `Selector`, `Step`,
+`Pattern`, `RedactedKind` (pattern-format 1); `Cue` = `{ startMs, endMs, text }`; `TranscriptSegment`
+(10.6); `Transcript` = `{ version: 1, language: string, durationMs: number, cues: Cue[] }`; `Edits`
+(9.4); `Range` = `{ startMs, endMs }`; `VideoRecord`, `StepRecord`, `SegmentRecord` (8.3);
+`VideoInfo`, `Usage` (10.2/10.3); `VideoPatch` = `{ title?, password?: string|null, expiresAt?:
+string|null, allowDownload?: boolean }`; `Settings` (16.4); `ServerStatus` = `{ ok: boolean, code:
+string|null, usage: Usage|null, checkedAt: number }`; `ErrorInfo`, `ErrorResponse`, `SenderKind`.
+
+### 16.3 `src/shared/constants.js`
+```js
+export const API_VERSION = 1;
+export const PART_SIZE = 8 * 1024 * 1024;
+export const MAX_DURATION_MS = 7_200_000;
+export const LAST_MINUTES_WARN_MS = 300_000;
+export const SEGMENT_MS = 30_000;
+export const CHUNK_MS = 1000;
+export const MIME_PREFERENCE = Object.freeze([
+  'video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2',
+  'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus']);
+export const SEGMENT_MIME = 'audio/wav';
+export const PCM_SAMPLE_RATE = 16_000;
+export const PASSWORD_ITERATIONS = 600_000;
+export const PASSWORD_SALT_BYTES = 16;
+export const BUBBLE_DIAMETER = Object.freeze({ S: 0.14, M: 0.20, L: 0.28 }); // of output height, screen mode
+export const QUALITY = Object.freeze({
+  standard: { width: 1280, height: 720, bps: 2_500_000 },
+  high: { width: 1920, height: 1080, bps: 5_000_000 },
+  highest: { width: 3840, height: 2160, bps: 12_000_000 } });
+export const AUDIO_BPS = 128_000;
+export const DISK_WARN_BYTES = 2_000_000_000;
+export const DISK_STOP_BYTES = 300_000_000;
+export const CAPTURE_MIN_GAP_MS = 500;
+export const ANNOUNCE_GAP_MS = 2000;
+export const NAVIGATE_SETTLE_MS = 1500;
+export const MAX_STEPS = 300;
+export const STEP_SHOT_MAX_WIDTH = 1600;
+export const EDIT_SAVE_DELAY_MS = 2000;
+export const UNDO_LIMIT = 50;
+export const OFFSCREEN_IDLE_MS = 60_000;
+export const PASSWORD_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyz';
+export const PASSWORD_LENGTH = 12;
+export const RESTRICTED_SCHEMES = Object.freeze(['chrome:', 'chrome-extension:', 'chrome-untrusted:',
+  'devtools:', 'edge:', 'about:', 'view-source:', 'data:', 'javascript:']);
+export const RESTRICTED_HOSTS = Object.freeze(['chromewebstore.google.com', 'chrome.google.com']);
+export const PATHS = Object.freeze({
+  serviceWorker: 'src/sw/service-worker.js', offscreen: 'src/offscreen/offscreen.html',
+  popup: 'src/popup/popup.html', review: 'src/review/review.html', library: 'src/library/library.html',
+  setup: 'src/setup/setup.html', options: 'src/options/options.html', welcome: 'src/welcome/welcome.html',
+  recorder: 'src/recorder/recorder.html', pill: 'src/page/frames/pill.html',
+  bubble: 'src/page/frames/bubble.html', countdown: 'src/page/frames/countdown.html',
+  hostScript: 'src/page/host.js', stepsScript: 'src/page/steps.js' });
+```
+
+### 16.4 `src/shared/settings.js`
+```js
+/** @typedef {Object} Settings
+ * @property {1} version
+ * @property {'tab'|'screen'|'camera'} source
+ * @property {boolean} cameraOn        @property {string|null} cameraDeviceId
+ * @property {boolean} micOn           @property {string|null} micDeviceId
+ * @property {boolean} captureSteps    @property {boolean} countdown
+ * @property {boolean} shrinkControls  @property {'standard'|'high'|'highest'} quality
+ * @property {boolean} tabAudio        @property {boolean} copyLinkOnStop
+ * @property {'never'|'1d'|'7d'|'30d'} linkExpiry
+ * @property {boolean} linkPassword    @property {boolean} linkDownload
+ * @property {boolean} hideEmails      @property {string[]} hideWords   (≤ 50, each 1–40 chars)
+ * @property {boolean} allSitesAsked   true once the all-pages ask (3.6) was shown
+ * @property {{ corner: 'top-left'|'top-right'|'bottom-left'|'bottom-right', size: 'S'|'M'|'L' }} screenBubble
+ */
+export const DEFAULT_SETTINGS = Object.freeze({ version: 1, source: 'tab', cameraOn: true,
+  cameraDeviceId: null, micOn: true, micDeviceId: null, captureSteps: false, countdown: true,
+  shrinkControls: true, quality: 'high', tabAudio: true, copyLinkOnStop: true, linkExpiry: 'never',
+  linkPassword: false, linkDownload: false, hideEmails: true, hideWords: [], allSitesAsked: false,
+  screenBubble: { corner: 'bottom-left', size: 'M' } });
+export function normalizeSettings(raw) /* → Settings (unknown keys dropped, bad values → defaults) */ {}
+export async function loadSettings() /* → Settings */ {}
+export async function saveSettings(patch) /* → Settings */ {}
+export function toRecOptions(settings, kind) /* → RecOptions */ {}
+```
+
+### 16.5 `src/ui/*.js` (B4 provides; B5 and B3's recorder window consume)
+| File | Export | Signature |
+|---|---|---|
+| `dom.js` | `h` | `h(tag: string, attrs?: Record<string, string\|boolean\|EventListener>, ...children: (Node\|string)[]): HTMLElement` (attributes via `setAttribute`, `on*` keys become listeners, text via text nodes) |
+| `icon.js` | `icon` | `icon(name: string, opts?: { label?: string }): HTMLSpanElement` (`<span class="n-icon n-i-{name}">`, the Notions mask; `aria-hidden="true"` unless `label`, then `role="img"` + `aria-label`) |
+| `live.js` | `announce` | `announce(text: string, opts?: { assertive?: boolean }): void` |
+| `toast.js` | `showToast` | `showToast(text: string, opts?: { action?: { label: string, onClick: () => void }, timeoutMs?: number }): void` |
+| `dialog.js` | `confirmDialog` | `confirmDialog(o: { title: string, body: string, confirmLabel: string, cancelLabel: string, danger?: boolean }): Promise<boolean>` (focus trap, Esc = cancel, returns focus) |
+| `sheet.js` | `openSheet` | `openSheet(content: HTMLElement, o: { title: string, returnFocus: HTMLElement, onClose?: () => void }): { close(): void }` |
+| `menu.js` | `openMenu` | `openMenu(anchor: HTMLElement, items: { label: string, icon?: string, onSelect: () => void, disabled?: boolean, danger?: boolean }[]): void` (arrow keys, Esc, typeahead) |
+| `clipboard.js` | `copyText` | `copyText(text: string): Promise<boolean>` |
+| `format.js` | re-exports | `formatDuration`, `formatBytes`, `formatDate` from `src/lib/time.js` |
+
+### 16.6 `src/lib/**` (B6 provides; pure, unit-tested; times and randomness injected)
+| File | Exports |
+|---|---|
+| `time.js` | `formatDuration(ms): string` ("2:57", "1:02:03"); `formatClock(ms): string` ("02:14", "1:02:14"); `formatVttTime(ms): string` ("00:00:30.000"); `formatBytes(n): string`; `formatDate(epochMs, nowMs, locale?): string`; `nextUtcMidnight(nowMs): number`; `addExpiry(preset: 'never'\|'1d'\|'7d'\|'30d', nowMs): string\|null` |
+| `ids.js` | `newVideoId(bytes16: Uint8Array): string`; `newStepId(bytes8): string`; `base64url(bytes): string`; `isVideoId(s)` |
+| `edits.js` | `EMPTY_EDITS`; `normalizeEdits(e, durationMs): Edits`; `keptRanges(e, durationMs): Range[]`; `editedDuration(e, durationMs): number`; `toEdited(ms, e, durationMs): number\|null`; `toOriginal(ms, e, durationMs): number`; `hasChanges(e): boolean`; `hasCuts(e): boolean` (any trim or cut); `setTrimStart(e, ms, d)`, `setTrimEnd(e, ms, d)`, `addCut(e, range, d)`, `removeCut(e, index)`; `createHistory(e): History`; `pushHistory(h, e): History`; `undo(h)`, `redo(h)`, `canUndo(h)`, `canRedo(h)` (history immutable, cap `UNDO_LIMIT`) |
+| `parts.js` | `partRange(n, partSize): { start, end }`; `partCount(bytes, partSize): number`; `fullPartsAvailable(bytes, partSize): number` |
+| `backoff.js` | `retryDelay(attempts, random01): number` |
+| `urls.js` | `isRestrictedUrl(url): boolean`; `normalizeServerOrigin(input): { ok: true, origin } \| { ok: false, reason: 'not-url'\|'not-https' }`; `hostOf(url): string` |
+| `names.js` | `safeFileName(s): string`; `autoTitle({ source, kind, pageTitle, host, dateText }): string` |
+| `password.js` | `generatePassword(randomBytes: (n) => Uint8Array): string`; `formatPassword(p): string` ("k7m2-x9qp-4tfa"); `normalizePassword(p): string`; `deriveLinkKey(password, saltBytes, iterations, subtle: SubtleCrypto): Promise<LinkKey>` (13.2; `subtle` injected) |
+| `wav.js` | `resampleLinear(input: Float32Array, fromRate, toRate): Float32Array`; `floatToInt16(f: Float32Array): Int16Array`; `encodeWav(samples: Int16Array, sampleRate): Uint8Array` (44-byte header); `isWav16kMono(bytes): boolean` |
+| `layout.js` | `bubbleRect(frameW, frameH, { corner, size }): { x, y, d }` (4.1); `clampBubble(pos, viewport, size)` (tab-mode bubble) |
+| `redact.js` | `isPrivateField(info, words): RedactedKind\|null`; `classifyValue(value, { hideEmails, words, fieldName }): RedactedKind\|null`; `cleanUrl(url): string`; `urlPattern(url): string`; `hiddenNoun(kind): string`; `isLuhn(digits): boolean` |
+| `selectors.js` | `isGeneratedToken(s): boolean`; `isStableClass(c): boolean`; `rankSelectors(cands: SelectorCandidate[]): Selector[]`; `selectorText(sel): string` |
+| `instructions.js` | `kindWord(role): string`; `positionWord(bbox, viewport): string`; `writeInstruction(step): string`; `mergeSteps(steps: Step[], incoming: Step): { steps: Step[], merged: boolean }` |
+| `pattern.js` | `buildPattern({ video, steps, title, createdAt, appVersion, browser, link, durationMs }): Pattern`; `serializePattern(p): string` (2-space JSON, key order as in pattern-format 1); `validatePattern(obj): { ok: true } \| { ok: false, errors: string[] }`; `screenshotName(index): string`; `autoPreconditions(steps): string[]`; `autoExpectedResult(steps): string` |
+| `pattern-md.js` | `renderPatternMarkdown(p): string`; `escapeMarkdown(s): string` |
+| `ai-text.js` | `renderAiText(p: Pattern\|null, o: { title, createdAt, durationMs, transcript: Transcript\|null, link: string\|null, filesBase: string\|null, viewport }): string` |
+| `transcript.js` | `stitchSegments(segs: TranscriptSegment[], durationMs): Transcript`; `mapTranscript(t, e, durationMs): Transcript`; `toVtt(t): string`; `toPlainText(t): string`; `searchTranscript(t, q): { cueIndex, start, end }[]`; `validateTranscript(obj)`; `activeCueIndex(t, ms): number` |
+| `waveform.js` | `peaksToPath(peaks: Float32Array, width, height): string` (SVG path data for the Timeline) |
+
+### 16.7 `src/net/**` (B6 provides; the only `fetch`)
+`src/net/server-config.js`: `loadServer(): Promise<{ origin, ownerKey } | null>` (origin from
+`chrome.storage.local.server`, key from `getSecret('ownerKey')`); `saveServer(origin, ownerKey)`;
+`clearServer()` (also `chrome.permissions.remove` for the origin); `checkServer(): Promise<ServerStatus>` (health + me, writes
+`serverStatus`); `connectServer(origin, ownerKey): Promise<Usage>` (health → version check → me; throws
+`E_SERVER_*`; stores nothing).
+`src/net/api.js`: `createApi({ origin, ownerKey, fetchImpl = fetch, timeoutMs = 10_000 }): Api`;
+`getApi(): Promise<Api|null>`. `Api` methods map 1:1 to section 10: `health()`, `me()`,
+`createVideo(body)`, `listVideos(cursor?)`, `getVideo(id)`, `updateVideo(id, patch)`, `revoke(id)`,
+`newLink(id)`, `deleteVideo(id)`, `startUpload(id, { mimeType, hidePrevious })`, `putPart(id,
+uploadId, n, blob, { signal })` (timeout 120 s), `getUpload(id, uploadId)`, `completeUpload(id,
+uploadId, body)`, `abortUpload(id, uploadId)`, `putFile(id, name, blob, type)`, `deleteFile(id, name)`,
+`postSegment(id, n, blob, { startMs, durationMs })` (timeout 60 s), `listSegments(id)`.
+Every request: `credentials: 'omit'`, `cache: 'no-store'`, `redirect: 'error'`, `referrerPolicy:
+'no-referrer'`, `Authorization` header except `health`; URL = configured origin + fixed path with
+`encodeURIComponent` on ids and names; any other origin throws before `fetch`. Status → code mapping
+per 6.2/6.3; JSON parse failure → `E_SERVER_NOT_SHUTTLE`.
+
+---
+
+## 17. Work split: six builders, disjoint files
+
+General rules: a builder edits only the files it owns. Consumed modules that do not exist yet are
+coded against the signatures above; tests use local fakes inside the builder's own test folder. A
+builder who finds a contract gap writes it in `docs/contract-questions.md` (append-only, one section
+per builder) and keeps going with the most literal reading. Every file starts with `// @ts-check`.
+
+### B1 Server (`server/**`)
+- Owns: all of `server/` (1.2), including the viewer pages and `server/public/assets/v1/viewer.js|css`.
+- Consumes: nothing from the extension at run time; `scripts/sync-ui.mjs` reads `icons/*.svg` and
+  `src/ui/*.css`.
+- Provides: the HTTP API (10), `server/test/node-host.js`:
+  `startTestServer({ port = 0 }): Promise<{ origin, ownerKey, stop(): Promise<void>, setOffline(b), setAiLimit(b), requests: { method, path, headers }[], r2: FakeR2, db: FakeD1 }>`
+  (offline = close all sockets and refuse connections).
+- Tests: `node --experimental-sqlite --test test/` (no vitest, no `unstable_dev`): unit tests of pure
+  helpers (range parsing, cookie sign/verify, password normalize/hash/verify, validators, html escape,
+  router) and handler tests calling `handle(request, env, ctx)` with fakes (`FakeR2` in memory with
+  multipart semantics including the uniform-part-size rule, `FakeD1` on `node:sqlite` running the real
+  migration, `FakeAI`, `FakeRateLimit` with a manual clock). Optional `npm run test:live` against
+  `wrangler dev` (not part of the done-check).
+- Done-check: `npm test` passes and covers every row of 10.3–10.7, every server error code in 6.3, all
+  of 13 and 14.1; S-08 AC5, S-09 AC4–AC7, S-10 AC5–AC6, S-16 AC5, S-17 AC1–AC9 are tests (AC9 with
+  Playwright against `node-host`); `viewer.js` key derivation equals Node `pbkdf2Sync` for 3 vectors;
+  `npx wrangler deploy --dry-run -c wrangler.toml` succeeds; `node test/node-host.js` serves
+  `/api/health`.
+
+### B2 Recorder core (`src/sw/**`, `src/offscreen/**`, `src/shared/**`, `src/store/**`, `manifest.json`, `vendor/**`, tooling)
+- Owns: 1.1 rows marked B2, `scripts/**`, `package.json`, `tsconfig*.json`, `types/**`, `NOTICE.md`
+  (mediabunny entry), `e2e/fixtures.js`, `e2e/util.js`, `e2e/build-extension.mjs`, `e2e/record-*.spec.js`,
+  `test/unit/store/**`, `test/unit/protocol.test.js`, `test/unit/policy*.test.js`.
+- Consumes: `src/lib/*` (edits, parts, backoff, ids, transcript, pattern, pattern-md, ai-text,
+  instructions, selectors, redact, names), `src/net/api.js`, `vendor/mediabunny.js`.
+- Provides: 16.1–16.4, `src/store/db.js` and `opfs.js` (8.3/8.4) with these functions:
+  `openDb()`, `getVideo(id)`, `putVideo(rec)`, `updateVideo(id, fn: (rec) => rec)`, `listVideos()`,
+  `deleteVideoRecords(id)`, `getSteps(videoId)` (ordered, not deleted), `putStep(rec)`,
+  `updateStep(id, fn)`, `getSegments(videoId)`, `queuePatch(videoId, patch)`, `getSecret(name)`,
+  `setSecret(name, value)`, `deleteSecret(name)`; `src/shared/messaging.js`
+  `send(target, type, fields): Promise<reply data>` (throws `ShuttleError` on `ok: false`) and
+  `ensureOffscreen()`; `src/shared/state.js` `getRecState()`, `onRecState(cb): () => void`,
+  `getProgress(videoId)`, `onProgress(videoId, cb): () => void`, `elapsedMs(rec, now)`.
+- Policy updates: section 18 (numbered list), done in Phase 0 (17.1).
+- Test hooks (only in the e2e copy made by `e2e/build-extension.mjs`): `globalThis.__shuttleTest` in
+  the offscreen document with `setLimitMs(ms)`, `stubFreeBytes(n)`, `crash()` (closes without
+  flushing state); the e2e copy also gets `externally_connectable` removed and the fake server origin
+  granted.
+- Done-check: `npm run check` passes; e2e `record-*.spec.js` cover S-02 AC1–AC3, AC7–AC8, AC10–AC11,
+  AC12–AC13, S-03 AC1–AC8 (compositor), S-04 AC1–AC7, S-10 AC7 (WAV segments), S-05 AC1, AC3–AC6, S-06 AC4–AC5, S-07 AC1 against `node-host`; a 10 s
+  tab recording yields a file that plays in Chromium with duration 10 ± 0.5 s and seeks to 5 s.
+
+### B3 In-page UI and step capture (`src/page/**`, `src/recorder/**`)
+- Owns: 1.1 rows marked B3, `e2e/page-*.spec.js`, `e2e/fixtures/pages/**` (bucket app, login page,
+  iframe page, shadow DOM page).
+- Consumes: protocol, state, settings, constants; `src/lib/redact.js`, `src/lib/selectors.js`,
+  `src/lib/time.js` (frames only); `src/ui/*.css`, `icons/*.svg`; `src/ui/dom.js`, `icon.js` (frames and
+  recorder are extension pages).
+- Provides: `host.js` handling `page/ui-mount|update|unmount` (5.2) and the frame channel (5.3);
+  `steps.js` handling `page/steps-start|stop` and sending `sw/step-event` with `StepEvent` (5.4);
+  `steps-core.js` exports `describeTarget(el: Element): TargetInfo`, `collectCandidates(el):
+  SelectorCandidate[]`, `fieldInfo(el): FieldInfo`, `privateRects(doc): Rect[]`; components
+  `mountPill(root, { kind })`, `mountBubble(root, { stream? })`, `runCountdown(root, { seconds, onDone,
+  onCancel })` used by frames and `src/recorder/recorder.js`; control window flow (3.5, 4.1 layout
+  choice via `off/bubble-layout`, screens.md 3).
+- Done-check: `npm run check` passes; `e2e/page-*.spec.js` cover S-02 AC2, AC4–AC6, AC9, S-11 AC1–AC6,
+  S-12 AC3, S-13 AC1–AC2, the pill and bubble keyboard maps (screens.md 4–5) and screens.md 4.7 (no DOM
+  change in the page besides the single host element).
+
+### B4 Popup, setup, options, welcome, UI helpers (`src/popup/**`, `src/setup/**`, `src/options/**`, `src/welcome/**`, `src/ui/*.js`)
+- Owns: those folders, `e2e/popup-*.spec.js`, `e2e/setup-*.spec.js`, `e2e/options-*.spec.js`,
+  `e2e/welcome-*.spec.js`, `e2e/a11y.spec.js` (axe for all extension pages; vendored axe under
+  `e2e/vendor/`).
+- Consumes: settings, state, messaging, protocol, `src/net/server-config.js`, `src/lib/*` (time, urls,
+  names), design-system CSS and icons.
+- Provides: 16.5; the screens in screens.md 1, 9, 10, 11 with every listed state.
+- Done-check: `npm run check`; e2e cover S-01 AC1–AC5, S-08 AC1–AC4, AC6, S-18 AC1 (all extension
+  pages), AC3–AC5 for its pages; popup states 1.1–1.8 (incl. the one-time all-pages ask, S-02 AC12) and the Options all-pages switch each have a test.
+
+### B5 Review and library (`src/review/**`, `src/library/**`)
+- Owns: those folders, `e2e/review-*.spec.js`, `e2e/library-*.spec.js`.
+- Consumes: store (db, opfs), state, messaging, protocol, settings, `src/net/api.js`, `src/lib/*`
+  (edits, time, transcript, pattern, pattern-md, ai-text, password, names, waveform), `src/ui/*.js`,
+  design-system CSS and icons.
+- Provides: screens.md 6 and 7 with every state; writes `edits`/`editsVersion`, title, step edits,
+  blurred screenshots, then `off/kick`; link settings through `api.updateVideo/revoke/newLink` (queue via
+  `queuePatch` + `off/kick` when offline); downloads with `chrome.downloads.download` into
+  `Shuttle/…`.
+- Done-check: `npm run check`; e2e cover S-05 AC2, S-06 AC2–AC3, AC6–AC8, S-07 AC2, S-09 AC1–AC3, AC8,
+  S-10 AC3–AC4, S-14 AC1–AC5, S-15 AC3, S-16 AC1–AC4, S-18 AC2 (with B2/B3/B4 merged).
+
+### B6 Pure logic and network client (`src/lib/**`, `src/net/**`)
+- Owns: those folders and `test/unit/lib/**`, `test/unit/net/**`.
+- Consumes: `src/shared/constants.js`, `src/shared/protocol.js` (`ShuttleError`, `ERR`), types.
+- Provides: 16.6, 16.7.
+- Done-check: `npm test` passes with ≥ 95% line coverage on `src/lib` (`node --test
+  --experimental-test-coverage`); golden tests: pattern-format 5.1 → 5.2 and 5.3 byte-for-byte, the
+  ranking of step 5's candidates, S-06 AC1, S-07 AC3, S-10 AC1–AC2, S-12 AC1–AC2, S-15 AC1–AC2;
+  `src/net` tests with a fake `fetch` assert headers, origin lock, timeouts, and every status → code row;
+  `deriveLinkKey` equals Node `crypto.pbkdf2Sync` for 3 vectors; `encodeWav` output parses as 16 kHz mono
+  PCM and `isWav16kMono` accepts it; `resampleLinear` keeps a 440 Hz tone at 440 Hz ± 1 Hz.
+
+### 17.1 Phase 0 and merge order
+**Phase 0 (B2, first, small, merged before anyone else starts):**
+1. `src/shared/protocol.js`, `types.js`, `constants.js`, `settings.js` written verbatim from 5, 6, 16.1–16.4
+   (complete validators included), plus `src/shared/messaging.js` and `state.js`.
+2. `manifest.json` exactly as section 15, and `scripts/permissions-baseline.json` to match it.
+3. The policy changes in section 18 with their unit tests.
+4. Stub entry files so `npm run check` passes and every builder has a page to load: one HTML file per
+   entry in `PATHS` (popup, review, library, setup, options, welcome, recorder, offscreen, the three
+   frames), each with `<link rel="stylesheet">` to `src/ui/tokens.css`/`base.css`/`shuttle.css` and a
+   `<script type="module">` pointing at an empty `// @ts-check` module of the owner's folder; empty
+   `src/sw/service-worker.js` that registers no listeners; `src/store/db.js` with the 8.3 schema
+   (`openDb()` only).
+5. `vendor/mediabunny.js` pinned + `vendor/CHECKSUMS` + NOTICE.md entry.
+After Phase 0 each builder works in its own worktree and touches only its files. Owners of a stub
+replace it; nobody edits another builder's stub.
+
+**Merge order after Phase 0:** B6, then B1 and B2 core, then B3, B4, B5. Each branch passes
+`npm run check` alone with fakes; full e2e runs after the merge.
+
+### 17.2 Shared test infrastructure
+- Extension e2e starts the server with `startTestServer()` from `server/test/node-host.js` (requires
+  `NODE_OPTIONS=--experimental-sqlite`, set by the `test:e2e` script). The e2e extension copy has the
+  server origin and owner key pre-stored and the host permission granted.
+- Chromium flags in `e2e/fixtures.js`: `--use-fake-ui-for-media-stream`,
+  `--use-fake-device-for-media-stream`, `--auto-select-desktop-capture-source=Entire screen`,
+  `--autoplay-policy=no-user-gesture-required`.
+- Fixture pages are served by the Playwright fixture server from `e2e/fixtures/pages/`.
+
+---
+
+## 18. Policy check changes (B2, Phase 0, `scripts/lib/policy.mjs`, `scripts/permissions-baseline.json` and their tests)
+
+The policy file came from Spool. Change it as follows and update `CONTRIBUTING.md` "Security rules"
+in the same change:
+
+1. Baseline `permissions` = `["activeTab", "desktopCapture", "downloads", "offscreen", "scripting",
+   "storage", "tabCapture", "unlimitedStorage"]` (sorted compare). Baseline CSP = the
+   `extension_pages` string in section 15, verbatim.
+2. Remove `optional_host_permissions` from `FORBIDDEN_MANIFEST_KEYS`; allow it only when it equals
+   `["<all_urls>"]` (baseline `"optionalHostPermissions": ["<all_urls>"]`). `host_permissions` and
+   `optional_permissions` stay forbidden.
+3. Remove `web_accessible_resources` from `FORBIDDEN_MANIFEST_KEYS`; allow exactly one entry, equal to
+   the baseline: the `resources` list in section 15 (frames incl. the camera frame `bubble.html`,
+   components, `steps-core.js`, `src/lib/redact.js`, `src/lib/selectors.js`,
+   `src/shared/constants.js`, `src/ui/*.css`, `icons/*.svg`), `matches: ["<all_urls>"]` and
+   `use_dynamic_url: true` (required; `false` or missing fails).
+4. `content_scripts`, `externally_connectable`, `key`, `sandbox` and the other keys stay forbidden
+   (scripts are injected with `chrome.scripting` only).
+5. `fetch(` only in `src/net/` (already). XHR, WebSocket, EventSource, sendBeacon stay forbidden.
+6. IndexedDB (`indexedDB`, `IDBFactory`) only in `src/store/`. Remove the Spool
+   `src/ui/folder-store.js` exception.
+7. OPFS (`getDirectory(`, `createSyncAccessHandle`, `createWritable`) only in `src/store/`.
+8. `localStorage`, `sessionStorage`, Cache Storage stay forbidden everywhere.
+9. File pickers (`showDirectoryPicker`, `showSaveFilePicker`, `showOpenFilePicker`) forbidden
+   everywhere (saving uses `chrome.downloads`).
+10. Dynamic `import(` stays forbidden except one exact form in `src/page/steps.js`:
+    `import(chrome.runtime.getURL('src/page/steps-core.js'))`.
+11. `runtime.onMessage` listeners only in `src/sw/`, `src/offscreen/`, `src/page/host.js`,
+    `src/page/steps.js` (the new `NO_MESSAGE_LISTENER_DIRS` is every other folder of `src/`). Pages
+    read state from `chrome.storage.session` instead.
+12. `chrome.permissions.request` only in `src/popup/`, `src/options/`, `src/setup/`;
+    `chrome.permissions.remove` only in `src/options/` and `src/net/server-config.js`.
+13. `chrome.tabs.captureVisibleTab` only in `src/sw/` and `src/popup/`; `tabCapture.` only in `src/sw/`;
+    `desktopCapture.` only in `src/recorder/`; `getDisplayMedia` and `documentPictureInPicture`
+    forbidden everywhere.
+14. `MediaStreamTrackProcessor`, `MediaStreamTrackGenerator`, `AudioWorklet`/`audioWorklet` only in
+    `src/offscreen/`.
+15. `chrome.downloads.` only in `src/review/` and `src/library/`; the URL passed must come from
+    `URL.createObjectURL(` in the same file.
+16. The identifiers `ownerKey` and `getSecret(` only in `src/net/`, `src/store/` and `src/setup/`.
+17. `setAccessLevel` and `chrome.storage.sync` forbidden everywhere (session stays trusted-only).
+18. `clipboard.read`/`readText` forbidden; synthetic `ClipboardEvent`/`DragEvent`/`DataTransfer`
+    forbidden (unchanged).
+19. `vendor/**` is not scanned by the JS rules but every file there must match its SHA-256 in
+    `vendor/CHECKSUMS`; any other file in `vendor/` fails.
+20. Keep: no eval/Function, no `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`, no
+    `importScripts`, no `world: 'MAIN'`, no external messaging, no test hooks in `src/`,
+    `// @ts-check` first line, `incognito: "not_allowed"`.
+21. Server folder: `server/test/policy.test.js` (B1) applies rules 5 (no `fetch(` at all in
+    `server/src`), 20 and "no `http(s)://` literals except in tests" to `server/src/**` and
+    `server/public/**`.
+
+---
+
+## 19. Free-plan limits (copy into the README "Limits" section)
+
+Shuttle is built to run on Cloudflare's free plan and never bill by surprise. What happens at each limit:
+
+| Limit (free plan) | Shuttle's setting | When reached, the owner sees | When reached, a viewer sees |
+|---|---|---|---|
+| Workers: 100,000 requests a day (resets 00:00 UTC). One view uses about 10–40 requests (page, 3 assets, video range requests). | none (can't be raised on Free) | API calls fail; the extension keeps videos on the computer and retries ("Can't reach your server…") | Cloudflare's own error page (error 1027, "temporarily rate limited") instead of the video, until 00:00 UTC. Shuttle's page cannot show its own message because the Worker is not run. |
+| Workers: 10 ms CPU per request | no hashing on the server (13.2), streams not buffered | rare failed request, retried | rare Cloudflare error 1102 page; reload works |
+| R2: 10 GB stored | `MAX_TOTAL_BYTES` 9 GB, `MAX_VIDEO_BYTES` 4 GB | "Your server is almost full" at 90%, "Your server is full…" at 100%; new videos stay local | nothing: existing links keep working |
+| R2: 1M writes, 10M reads a month | 8 MiB parts | — (a heavy month could fail writes; retried) | — |
+| Workers AI: ~214 min of transcript a day | `AI_DAILY_SECONDS` 12,600 (210 min) | "Your server reached today's free transcript limit. The rest will be done after {time}." | transcript tab says the transcript isn't ready yet |
+| D1: 100,000 rows written a day | about 3 rows per view, ~20 per video | — | views stop counting for the day; watching works |
+
+Upgrading to Workers Paid ($5/month) lifts the request and CPU limits; Shuttle needs no change.

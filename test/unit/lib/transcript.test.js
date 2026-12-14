@@ -1,0 +1,169 @@
+// @ts-check
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { activeCueIndex, mapTranscript, searchTranscript, stitchSegments, toPlainText, toVtt, validateTranscript } from '../../../src/lib/transcript.js';
+
+/** @param {number} n @param {number} startMs @param {[number, number, string][]} cues @param {string} [language] */
+const seg = (n, startMs, cues, language = 'en') => ({
+  n,
+  startMs,
+  durationMs: 30_000,
+  language,
+  text: cues.map((c) => c[2]).join(' '),
+  cues: cues.map(([s, e, text]) => ({ startMs: s, endMs: e, text })),
+});
+
+/**
+ * A small WebVTT reader for the test: header, blank line, then cues of "start --> end" and text.
+ * @param {string} vtt
+ */
+function parseVtt(vtt) {
+  const [head, ...blocks] = vtt.split('\n\n');
+  assert.ok(head?.startsWith('WEBVTT'), 'header');
+  return blocks
+    .map((b) => b.trim())
+    .filter(Boolean)
+    .map((block) => {
+      const [timing, ...text] = block.split('\n');
+      const m = /^(\d{2,}):(\d{2}):(\d{2})\.(\d{3}) --> (\d{2,}):(\d{2}):(\d{2})\.(\d{3})$/.exec(timing ?? '');
+      assert.ok(m, `cue timing: ${timing}`);
+      const ms = (/** @type {number} */ o) => (Number(m?.[o]) * 3600 + Number(m?.[o + 1]) * 60 + Number(m?.[o + 2])) * 1000 + Number(m?.[o + 3]);
+      return { startMs: ms(1), endMs: ms(5), text: text.join('\n') };
+    });
+}
+
+test('S-10 AC1: stitching two segments keeps the second part at +30 s and the VTT parses', () => {
+  const t = stitchSegments(
+    [seg(1, 30_000, [[30_000, 34_000, 'Second part.']]), seg(0, 0, [[0, 5000, 'First part.'], [5000, 9000, 'More.']])],
+    60_000,
+  );
+  assert.deepEqual(t.cues.map((c) => c.startMs), [0, 5000, 30_000]);
+  assert.equal(t.version, 1);
+  assert.equal(t.language, 'en');
+  assert.equal(t.durationMs, 60_000);
+  const vtt = toVtt(t);
+  assert.ok(vtt.startsWith('WEBVTT\n'));
+  assert.match(vtt, /00:00:30\.000 --> 00:00:34\.000\nSecond part\./);
+  assert.deepEqual(parseVtt(vtt), t.cues);
+});
+
+test('contracts 10.6: cue times in a segment are already absolute and are not offset again', () => {
+  const t = stitchSegments([seg(2, 60_000, [[61_000, 62_000, 'x']])], 120_000);
+  assert.deepEqual(t.cues, [{ startMs: 61_000, endMs: 62_000, text: 'x' }]);
+});
+
+test('stitch: empty text and cues past the end are dropped, ends are clamped', () => {
+  const t = stitchSegments([seg(0, 0, [[0, 1000, '   '], [1000, 2000, 'keep'], [59_500, 70_000, 'tail'], [60_000, 61_000, 'gone'], [90_000, 95_000, 'gone too']])], 60_000);
+  assert.deepEqual(t.cues, [{ startMs: 1000, endMs: 2000, text: 'keep' }, { startMs: 59_500, endMs: 60_000, text: 'tail' }]);
+});
+
+test('stitch: a cue with no length gets 0.5 s, overlaps are trimmed to the next start', () => {
+  const t = stitchSegments([seg(0, 0, [[1000, 1000, 'a'], [1200, 5000, 'b'], [4000, 6000, 'c']])], 60_000);
+  assert.deepEqual(t.cues, [
+    { startMs: 1000, endMs: 1200, text: 'a' },
+    { startMs: 1200, endMs: 4000, text: 'b' },
+    { startMs: 4000, endMs: 6000, text: 'c' },
+  ]);
+});
+
+test('stitch: one line, no control characters, at most 2000 characters', () => {
+  const t = stitchSegments([seg(0, 0, [[0, 1000, 'two\nlines\u202e and\u0000 more'], [1000, 2000, 'x'.repeat(5000)]])], 10_000);
+  assert.equal(t.cues[0]?.text, 'two lines and more');
+  assert.equal(t.cues[1]?.text.length, 2000);
+});
+
+test('stitch: language is the most common one, "und" when none, no segments gives no cues', () => {
+  assert.equal(stitchSegments([seg(0, 0, [], 'en'), seg(1, 30_000, [], 'de'), seg(2, 60_000, [], 'de')], 90_000).language, 'de');
+  assert.equal(stitchSegments([seg(0, 0, [], '')], 90_000).language, 'und');
+  assert.deepEqual(stitchSegments([], 5000), { version: 1, language: 'und', durationMs: 5000, cues: [] });
+  assert.equal(stitchSegments([seg(0, 0, [[0, 4000, 'a']])], 0).durationMs, 4000);
+});
+
+test('VTT edge cases: no cues, escaping of & < >, cue text never contains "-->"', () => {
+  assert.equal(toVtt({ version: 1, language: 'en', durationMs: 0, cues: [] }), 'WEBVTT\n');
+  const vtt = toVtt({ version: 1, language: 'en', durationMs: 9000, cues: [{ startMs: 0, endMs: 1000, text: 'a --> b <i>&' }] });
+  assert.match(vtt, /a --&gt; b &lt;i&gt;&amp;/);
+  assert.equal(parseVtt(vtt).length, 1);
+  assert.ok(vtt.endsWith('\n') && !vtt.endsWith('\n\n'));
+  assert.match(toVtt({ version: 1, language: 'en', durationMs: 1, cues: [{ startMs: 3_723_456, endMs: 3_724_000, text: 'x' }] }), /01:02:03\.456 --> 01:02:04\.000/);
+});
+
+const T = {
+  version: /** @type {const} */ (1),
+  language: 'en',
+  durationMs: 184_000,
+  cues: [
+    { startMs: 1000, endMs: 2500, text: 'before the trim' },
+    { startMs: 5000, endMs: 8000, text: 'kept early' },
+    { startMs: 70_500, endMs: 73_500, text: 'inside the cut' },
+    { startMs: 68_000, endMs: 76_000, text: 'spans the cut' },
+    { startMs: 80_000, endMs: 90_000, text: 'later' },
+    { startMs: 179_000, endMs: 181_000, text: 'after the trim' },
+  ],
+};
+const EDITS = { trimStartMs: 3000, trimEndMs: 178_000, cuts: [{ startMs: 70_000, endMs: 74_000 }] };
+
+test('S-10 AC2: mapping through edits drops cues inside a cut and shifts later cues by the cut length', () => {
+  const m = mapTranscript(T, EDITS, 184_000);
+  assert.deepEqual(m.cues.map((c) => c.text), ['kept early', 'spans the cut', 'later']);
+  assert.deepEqual(m.cues[0], { startMs: 2000, endMs: 5000, text: 'kept early' });
+  assert.deepEqual(m.cues[1], { startMs: 65_000, endMs: 69_000, text: 'spans the cut' });
+  assert.deepEqual(m.cues[2], { startMs: 73_000, endMs: 83_000, text: 'later' });
+  assert.equal(m.durationMs, 171_000);
+});
+
+test('mapping with no edits changes nothing', () => {
+  const m = mapTranscript(T, { trimStartMs: 0, trimEndMs: null, cuts: [] }, 184_000);
+  assert.deepEqual(m.cues, T.cues);
+  assert.equal(m.durationMs, 184_000);
+});
+
+test('S-10 step 5: plain text lines are "[m:ss] text"', () => {
+  assert.equal(
+    toPlainText({ ...T, cues: [{ startMs: 7000, endMs: 9000, text: 'First, open the R2 page' }, { startMs: 3_661_000, endMs: 3_662_000, text: 'late' }] }),
+    '[0:07] First, open the R2 page\n[1:01:01] late',
+  );
+  assert.equal(toPlainText({ ...T, cues: [] }), '');
+});
+
+test('S-10 AC4: search is case-insensitive, finds every match, escapes regex characters', () => {
+  const t = { ...T, cues: [{ startMs: 0, endMs: 1, text: 'Make a Bucket, then a bucket.' }, { startMs: 1, endMs: 2, text: 'nothing' }, { startMs: 2, endMs: 3, text: 'price (US$) a+b' }] };
+  assert.deepEqual(searchTranscript(t, 'bucket'), [{ cueIndex: 0, start: 7, end: 13 }, { cueIndex: 0, start: 22, end: 28 }]);
+  assert.deepEqual(searchTranscript(t, 'US$)'), [{ cueIndex: 2, start: 7, end: 11 }]);
+  assert.deepEqual(searchTranscript(t, 'a+b'), [{ cueIndex: 2, start: 12, end: 15 }]);
+  assert.deepEqual(searchTranscript(t, '   '), []);
+  assert.deepEqual(searchTranscript(t, 'zzz'), []);
+});
+
+test('validateTranscript: the same rules as the server (contracts 10.4)', () => {
+  assert.deepEqual(validateTranscript(T), { ok: true });
+  /** @param {any} mutate */
+  const errors = (mutate) => {
+    const copy = structuredClone(T);
+    mutate(copy);
+    const r = validateTranscript(copy);
+    return r.ok ? [] : r.errors;
+  };
+  assert.match(errors((/** @type {any} */ t) => (t.version = 2)).join(), /version/);
+  assert.match(errors((/** @type {any} */ t) => (t.language = 'x'.repeat(17))).join(), /language/);
+  assert.match(errors((/** @type {any} */ t) => (t.durationMs = 1.5)).join(), /durationMs/);
+  assert.match(errors((/** @type {any} */ t) => (t.cues = 'no')).join(), /cues/);
+  assert.match(errors((/** @type {any} */ t) => (t.cues[0].endMs = 1)).join(), /cues\[0\]/);
+  assert.match(errors((/** @type {any} */ t) => (t.cues[0].text = 'x'.repeat(2001))).join(), /text/);
+  assert.match(errors((/** @type {any} */ t) => (t.cues[0] = null)).join(), /cues\[0\]/);
+  assert.match(errors((/** @type {any} */ t) => (t.cues = Array.from({ length: 20_001 }, () => ({ startMs: 0, endMs: 1, text: 'x' })))).join(), /more than 20000/);
+  assert.equal(validateTranscript([]).ok, false);
+  assert.equal(validateTranscript(null).ok, false);
+});
+
+test('activeCueIndex: start included, end excluded, gaps give -1', () => {
+  const t = { ...T, cues: [{ startMs: 1000, endMs: 2000, text: 'a' }, { startMs: 2000, endMs: 3000, text: 'b' }, { startMs: 5000, endMs: 6000, text: 'c' }] };
+  assert.equal(activeCueIndex(t, 0), -1);
+  assert.equal(activeCueIndex(t, 1000), 0);
+  assert.equal(activeCueIndex(t, 1999), 0);
+  assert.equal(activeCueIndex(t, 2000), 1);
+  assert.equal(activeCueIndex(t, 3000), -1);
+  assert.equal(activeCueIndex(t, 5500), 2);
+  assert.equal(activeCueIndex(t, 6000), -1);
+  assert.equal(activeCueIndex({ ...t, cues: [] }, 100), -1);
+});

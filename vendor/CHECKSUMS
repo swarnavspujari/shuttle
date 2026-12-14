@@ -1,0 +1,13 @@
+# SHA-256 of every file in vendor/, in sha256sum format: "<64 hex characters>  <file name>".
+# A file in vendor/ that is not listed here, or whose bytes differ, fails `npm run policy`.
+# Vendored files are third-party code that was reviewed and pinned (see NOTICE.md). They are not
+# scanned by the other rules.
+#
+# mediabunny 1.66.7 (MPL-2.0), from the npm tarball mediabunny-1.66.7.tgz
+#   (sha512-5/3j+YXAq0/SfF8jkaCNC9GMoukCGe/hPZxlzGYDubp275Tn3SE8OqfvcESXc5eWCEMBISYz8rSDXCUzfjEJiA==,
+#   tarball SHA-256 4183287ab2c9b12bea6a90bc73f5aadf1602b09a19c558ae42df03c93cab14e2).
+#   mediabunny.js   = package/dist/bundles/mediabunny.mjs, unchanged (shipped in the extension)
+#   mediabunny.d.ts = package/dist/mediabunny.d.ts, unchanged (types for `npm run typecheck` only;
+#                     scripts/package.mjs ships vendor/*.js only)
+58ab7de88ba7ef8650dff2b30873dc66af8dddaad50ba82d8c07ece8e2ed7d18  mediabunny.js
+09ccfad66ce5268b83391da12b3760857e5d9355e097cf2ec1c9a18656e970ce  mediabunny.d.ts

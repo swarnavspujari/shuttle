@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Log in</title>
+<script src="watch.js"></script>
+<style>
+  body { margin: 0; font: 16px system-ui, sans-serif; background: #fff; color: #111; }
+  main { padding: 40px; }
+  label { display: block; margin: 14px 0 4px; }
+  input { font: 20px monospace; padding: 6px 8px; width: 320px; border: 2px solid #333; background: #fff; color: #000; }
+  button { font: inherit; padding: 8px 14px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Log in</h1>
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email">
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password">
+  <label for="card">Card</label>
+  <input id="card" name="cardholder-data" autocomplete="cc-number" inputmode="numeric">
+  <label for="otp">Code from your app</label>
+  <input id="otp" name="one" autocomplete="one-time-code">
+  <label for="note">Note</label>
+  <input id="note" name="note">
+  <button type="button" id="login">Log in</button>
+</main>
+</body>
+</html>

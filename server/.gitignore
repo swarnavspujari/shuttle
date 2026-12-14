@@ -1,0 +1,20 @@
+node_modules/
+.wrangler/
+wrangler.local.toml
+wrangler.e2e.toml
+test/.tmp/
+
+# Secrets and signing keys (security review L1). Never commit these.
+.dev.vars*
+*.pem
+*.key
+*.p12
+*.crx
+*.zip
+# Chrome Web Store API and Google service-account credentials
+client_secret*.json
+*service-account*.json
+*service_account*.json
+credentials*.json
+cws-*.json
+*webstore*.json

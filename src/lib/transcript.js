@@ -1,0 +1,201 @@
+// @ts-check
+import { mapSpanToEdited, editedDuration } from './edits.js';
+import { cleanLine } from './text.js';
+import { formatDuration, formatVttTime } from './time.js';
+
+/**
+ * Transcripts (contracts 9.5, 10.6 and 16.6): stitching timed segments, mapping through edits,
+ * WebVTT and plain text, search. Times are milliseconds.
+ *
+ * @typedef {import('../shared/types.js').Transcript} Transcript
+ * @typedef {import('../shared/types.js').TranscriptSegment} TranscriptSegment
+ * @typedef {import('../shared/types.js').Cue} Cue
+ * @typedef {import('../shared/types.js').Edits} Edits
+ */
+
+/** Same limits as the server (contracts 10.4). */
+const MAX_CUES = 20_000;
+const MAX_CUE_TEXT = 2000;
+const MAX_LANGUAGE = 16;
+/** A cue with no length is shown for this long. */
+const MIN_CUE_MS = 500;
+
+/**
+ * Joins transcript segments into one transcript. Cue times in a segment are already absolute
+ * (the server adds the segment's `startMs`, contracts 10.6), so they are not offset again. Segments
+ * are taken in order of `n`; cues are sorted by start, cleaned (one line, no control characters, at
+ * most 2000 characters), kept inside `[0, durationMs]`, and trimmed so none overlaps the next.
+ * @param {TranscriptSegment[]} segs
+ * @param {number} durationMs Length of the original, which also bounds the cues.
+ * @returns {Transcript}
+ */
+export function stitchSegments(segs, durationMs) {
+  const limit = Number.isFinite(durationMs) && durationMs > 0 ? Math.round(durationMs) : Infinity;
+  const ordered = [...segs].sort((a, b) => a.n - b.n);
+
+  /** @type {Cue[]} */
+  const cues = [];
+  /** @type {Map<string, number>} */
+  const languages = new Map();
+  for (const seg of ordered) {
+    const language = cleanLine(seg.language, MAX_LANGUAGE);
+    if (language !== '') languages.set(language, (languages.get(language) ?? 0) + 1);
+    for (const cue of seg.cues ?? []) {
+      const text = cleanLine(cue.text, MAX_CUE_TEXT);
+      if (text === '') continue;
+      const startMs = Math.max(0, Math.round(cue.startMs));
+      if (!(startMs < limit)) continue;
+      let endMs = Math.round(cue.endMs);
+      if (!(endMs > startMs)) endMs = startMs + MIN_CUE_MS;
+      endMs = Math.min(endMs, limit);
+      if (endMs > startMs) cues.push({ startMs, endMs, text });
+    }
+  }
+  cues.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  for (let i = 0; i + 1 < cues.length; i++) {
+    const cue = /** @type {Cue} */ (cues[i]);
+    const next = /** @type {Cue} */ (cues[i + 1]);
+    if (cue.endMs > next.startMs && next.startMs > cue.startMs) cue.endMs = next.startMs;
+  }
+
+  let language = 'und';
+  let best = 0;
+  for (const [name, count] of languages) {
+    if (count > best) {
+      language = name;
+      best = count;
+    }
+  }
+  return {
+    version: 1,
+    language,
+    durationMs: Number.isFinite(limit) ? limit : (cues[cues.length - 1]?.endMs ?? 0),
+    cues: cues.slice(0, MAX_CUES),
+  };
+}
+
+/**
+ * Moves a transcript onto the edited video: cues fully inside a cut or outside the trim are
+ * dropped, a cue that is partly cut keeps the part that stays, and later cues shift earlier by the
+ * length of what was cut.
+ * @param {Transcript} t
+ * @param {Partial<Edits>|null|undefined} e
+ * @param {number} durationMs Length of the original.
+ * @returns {Transcript}
+ */
+export function mapTranscript(t, e, durationMs) {
+  /** @type {Cue[]} */
+  const cues = [];
+  for (const cue of t.cues) {
+    const span = mapSpanToEdited(cue.startMs, cue.endMs, e, durationMs);
+    if (span) cues.push({ startMs: span.startMs, endMs: span.endMs, text: cue.text });
+  }
+  return { version: 1, language: t.language, durationMs: editedDuration(e, durationMs), cues };
+}
+
+/**
+ * @param {string} text
+ * @returns {string} Text safe inside a WebVTT cue: `&`, `<` and `>` are escaped.
+ */
+function vttText(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * A WebVTT file (`captions.vtt`).
+ * @param {Transcript} t
+ * @returns {string}
+ */
+export function toVtt(t) {
+  let out = 'WEBVTT\n';
+  for (const cue of t.cues) {
+    out += `\n${formatVttTime(cue.startMs)} --> ${formatVttTime(cue.endMs)}\n${vttText(cue.text)}\n`;
+  }
+  return out;
+}
+
+/**
+ * One line per cue, "[0:07] First, open the R2 page…", for the clipboard and the AI text.
+ * @param {Transcript} t
+ * @returns {string} Lines joined by newlines, no trailing newline.
+ */
+export function toPlainText(t) {
+  return t.cues.map((cue) => `[${formatDuration(cue.startMs)}] ${cue.text}`).join('\n');
+}
+
+/**
+ * Finds a phrase in the cues, ignoring case. Matches do not overlap.
+ * @param {Transcript} t
+ * @param {string} q
+ * @returns {{ cueIndex: number, start: number, end: number }[]} `start` and `end` are positions in
+ *   the cue text (end exclusive).
+ */
+export function searchTranscript(t, q) {
+  const needle = q.trim();
+  if (needle === '') return [];
+  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+  /** @type {{ cueIndex: number, start: number, end: number }[]} */
+  const found = [];
+  t.cues.forEach((cue, cueIndex) => {
+    for (const m of cue.text.matchAll(pattern)) {
+      found.push({ cueIndex, start: m.index, end: m.index + m[0].length });
+    }
+  });
+  return found;
+}
+
+/**
+ * Checks a transcript object (what `transcript.json` holds) against the rules the server applies.
+ * @param {unknown} obj
+ * @returns {{ ok: true } | { ok: false, errors: string[] }}
+ */
+export function validateTranscript(obj) {
+  /** @type {string[]} */
+  const errors = [];
+  const t = /** @type {Record<string, any>} */ (obj);
+  if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) {
+    return { ok: false, errors: ['transcript must be an object'] };
+  }
+  if (t['version'] !== 1) errors.push('version must be 1');
+  if (typeof t['language'] !== 'string' || t['language'].length > MAX_LANGUAGE) {
+    errors.push(`language must be a string of at most ${MAX_LANGUAGE} characters`);
+  }
+  if (!Number.isInteger(t['durationMs']) || t['durationMs'] < 0) errors.push('durationMs must be a whole number of milliseconds');
+  if (!Array.isArray(t['cues'])) {
+    errors.push('cues must be an array');
+  } else {
+    if (t['cues'].length > MAX_CUES) errors.push(`cues has more than ${MAX_CUES} items`);
+    for (const [i, cue] of t['cues'].slice(0, MAX_CUES).entries()) {
+      if (typeof cue !== 'object' || cue === null) {
+        errors.push(`cues[${i}] must be an object`);
+      } else if (!Number.isInteger(cue.startMs) || !Number.isInteger(cue.endMs) || cue.startMs < 0 || cue.endMs < cue.startMs) {
+        errors.push(`cues[${i}] needs whole-number startMs and endMs, with endMs not before startMs`);
+      } else if (typeof cue.text !== 'string' || cue.text.length > MAX_CUE_TEXT) {
+        errors.push(`cues[${i}].text must be a string of at most ${MAX_CUE_TEXT} characters`);
+      }
+    }
+  }
+  return errors.length === 0 ? { ok: true } : { ok: false, errors };
+}
+
+/**
+ * The cue playing at `ms` (start included, end excluded).
+ * @param {Transcript} t
+ * @param {number} ms
+ * @returns {number} Its index, or -1 in a gap, before the first cue or after the last.
+ */
+export function activeCueIndex(t, ms) {
+  let lo = 0;
+  let hi = t.cues.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (/** @type {Cue} */ (t.cues[mid]).startMs <= ms) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found >= 0 && ms < /** @type {Cue} */ (t.cues[found]).endMs ? found : -1;
+}

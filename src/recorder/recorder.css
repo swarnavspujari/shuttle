@@ -1,0 +1,209 @@
+/* Control window (screens.md 3). Builds on tokens.css, base.css, shuttle.css and frames.css. */
+
+html,
+body {
+  height: 100%;
+}
+
+.rc {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 100%;
+  padding: var(--space-4);
+}
+
+.rc-heading {
+  margin: 0;
+  font-size: var(--fs-body-lg);
+  line-height: var(--lh-body-lg);
+  font-weight: var(--fw-strong);
+}
+
+.rc-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.rc-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rc-seg-wide {
+  display: flex;
+  width: auto;
+}
+
+.rc-seg-wide > button {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+.rc-field .rc-label {
+  min-width: 0;
+}
+
+.rc-row-compact {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rc-label {
+  min-width: 48px;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-strong);
+}
+
+.rc-seg > button {
+  padding: 0 var(--space-2);
+}
+
+.rc-row-compact .rc-seg > button {
+  min-width: 32px;
+}
+
+.rc-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.rc-ready .rc-actions:last-child {
+  margin-top: auto;
+}
+
+.rc-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rc-notice-body p {
+  margin: 0;
+}
+
+.rc-camera-off {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted);
+}
+
+/* The mini screen: 16:9, the camera circle in the chosen corner (3% margin like the video). */
+.rc-mini {
+  position: relative;
+  width: 280px;
+  max-width: 100%;
+  align-self: center;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, var(--sunken), var(--raised));
+  overflow: hidden;
+}
+
+.rc-mini-cam {
+  --d: 20%;
+  position: absolute;
+  width: calc(var(--d) * 9 / 16);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #2a2c30;
+  box-shadow: 0 0 0 2px #ffffff, var(--shadow-1);
+  overflow: hidden;
+  transition: all var(--dur-fast) var(--ease-move);
+}
+
+.rc-mini[data-size='S'] .rc-mini-cam {
+  --d: 14%;
+}
+
+.rc-mini[data-size='L'] .rc-mini-cam {
+  --d: 28%;
+}
+
+.rc-mini[data-corner$='left'] .rc-mini-cam {
+  left: calc(3% * 9 / 16);
+}
+
+.rc-mini[data-corner$='right'] .rc-mini-cam {
+  right: calc(3% * 9 / 16);
+}
+
+.rc-mini[data-corner^='top'] .rc-mini-cam {
+  top: 3%;
+}
+
+.rc-mini[data-corner^='bottom'] .rc-mini-cam {
+  bottom: 3%;
+}
+
+.rc-mini-video,
+.rc-preview-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+/* Recording (screen): the control row first. */
+.rc-recording {
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.rc-stage:empty {
+  display: none;
+}
+
+.rc-recording .rc-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+}
+
+.rc-controls .n-recbar {
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: flex-start;
+}
+
+.rc-controls .n-recbar-stop {
+  margin-left: auto;
+}
+
+.rc-caption {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+/* Camera only: big preview, the row under it. */
+.rc-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: calc(100vh - 104px);
+  border-radius: var(--radius-lg, 12px);
+  background: #121315;
+  overflow: hidden;
+}
+
+/* Screen mode: the countdown covers the small window; the controls under it would only distract. */
+.rc-recording .b3-count-window {
+  background: rgba(18, 19, 21, 0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rc-mini-cam {
+    transition: none;
+  }
+}

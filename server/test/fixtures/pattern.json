@@ -1,0 +1,146 @@
+{
+  "schema": "shuttle.pattern",
+  "schemaVersion": 1,
+  "id": "v_Tm90QVJlYWxWaWRlb0lk",
+  "title": "Create an R2 bucket",
+  "goal": "Create an R2 storage bucket named \"team-videos\" in the Cloudflare dashboard.",
+  "kind": "video",
+  "createdAt": "2026-12-13T15:04:11.000Z",
+  "recordedWith": { "app": "Shuttle", "version": "0.1.0", "browser": "Chrome 131" },
+  "video": { "link": "https://shuttle.acme.workers.dev/v/Q2xhdWRlRm9sbG93c1N0ZXBz", "durationMs": 177000 },
+  "startUrl": "https://dash.cloudflare.com/login",
+  "origins": ["https://dash.cloudflare.com"],
+  "viewport": { "width": 1440, "height": 900, "devicePixelRatio": 2 },
+  "preconditions": ["The user can sign in to dash.cloudflare.com."],
+  "expectedResult": "The page \"team-videos | R2 | Cloudflare\" opens (https://dash.cloudflare.com/*/r2/default/buckets/team-videos).",
+  "hiddenValues": [
+    { "step": 1, "kind": "email", "field": "Email" },
+    { "step": 2, "kind": "password", "field": "Password" }
+  ],
+  "steps": [
+    {
+      "index": 1, "id": "s_a1B2c3D4e5", "action": "type", "timestampMs": 6120, "videoMs": 3120,
+      "page": { "url": "https://dash.cloudflare.com/login", "urlPattern": "https://dash.cloudflare.com/login", "title": "Cloudflare | Log in" },
+      "frame": null,
+      "target": {
+        "role": "textbox", "name": "Email", "tag": "input", "text": null, "label": "Email",
+        "placeholder": null, "inputType": "email",
+        "selectors": [
+          { "kind": "role", "role": "textbox", "name": "Email", "matches": 1 },
+          { "kind": "testid", "attribute": "data-testid", "value": "login-input-email", "css": "[data-testid=\"login-input-email\"]", "matches": 1 },
+          { "kind": "label", "value": "Email", "matches": 1 },
+          { "kind": "id", "css": "#email", "matches": 1 },
+          { "kind": "xpath", "xpath": "/html/body/div[1]/main/form/div[1]/input", "matches": 1 }
+        ],
+        "bbox": { "x": 520, "y": 312, "width": 400, "height": 40 }, "inShadowDom": false
+      },
+      "value": null, "key": null, "redacted": true, "redactedKind": "email",
+      "after": null, "screenshot": "steps/step-01.webp",
+      "instruction": "Type the email address in the \"Email\" field.", "edited": false
+    },
+    {
+      "index": 2, "id": "s_f6G7h8I9j0", "action": "type", "timestampMs": 9840, "videoMs": 6840,
+      "page": { "url": "https://dash.cloudflare.com/login", "urlPattern": "https://dash.cloudflare.com/login", "title": "Cloudflare | Log in" },
+      "frame": null,
+      "target": {
+        "role": "textbox", "name": "Password", "tag": "input", "text": null, "label": "Password",
+        "placeholder": null, "inputType": "password",
+        "selectors": [
+          { "kind": "role", "role": "textbox", "name": "Password", "matches": 1 },
+          { "kind": "testid", "attribute": "data-testid", "value": "login-input-password", "css": "[data-testid=\"login-input-password\"]", "matches": 1 },
+          { "kind": "label", "value": "Password", "matches": 1 },
+          { "kind": "id", "css": "#password", "matches": 1 },
+          { "kind": "xpath", "xpath": "/html/body/div[1]/main/form/div[2]/input", "matches": 1 }
+        ],
+        "bbox": { "x": 520, "y": 384, "width": 400, "height": 40 }, "inShadowDom": false
+      },
+      "value": null, "key": null, "redacted": true, "redactedKind": "password",
+      "after": null, "screenshot": "steps/step-02.webp",
+      "instruction": "Type the password in the \"Password\" field.", "edited": false
+    },
+    {
+      "index": 3, "id": "s_k1L2m3N4o5", "action": "click", "timestampMs": 11200, "videoMs": 8200,
+      "page": { "url": "https://dash.cloudflare.com/login", "urlPattern": "https://dash.cloudflare.com/login", "title": "Cloudflare | Log in" },
+      "frame": null,
+      "target": {
+        "role": "button", "name": "Log in", "tag": "button", "text": null, "label": null,
+        "placeholder": null, "inputType": null,
+        "selectors": [
+          { "kind": "role", "role": "button", "name": "Log in", "matches": 1 },
+          { "kind": "testid", "attribute": "data-testid", "value": "login-submit-button", "css": "[data-testid=\"login-submit-button\"]", "matches": 1 },
+          { "kind": "text", "value": "Log in", "exact": true, "matches": 1 },
+          { "kind": "css", "css": "main form > button[type=\"submit\"]", "matches": 1 },
+          { "kind": "xpath", "xpath": "/html/body/div[1]/main/form/button", "matches": 1 }
+        ],
+        "bbox": { "x": 520, "y": 456, "width": 400, "height": 44 }, "inShadowDom": false
+      },
+      "value": null, "key": null, "redacted": false, "redactedKind": null,
+      "after": { "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/home", "urlPattern": "https://dash.cloudflare.com/*/home", "title": "Home | Cloudflare" },
+      "screenshot": "steps/step-03.webp",
+      "instruction": "Click the \"Log in\" button.", "edited": false
+    },
+    {
+      "index": 4, "id": "s_p6Q7r8S9t0", "action": "click", "timestampMs": 18950, "videoMs": 15950,
+      "page": { "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/home", "urlPattern": "https://dash.cloudflare.com/*/home", "title": "Home | Cloudflare" },
+      "frame": null,
+      "target": {
+        "role": "link", "name": "R2 Object Storage", "tag": "a", "text": null, "label": null,
+        "placeholder": null, "inputType": null,
+        "selectors": [
+          { "kind": "role", "role": "link", "name": "R2 Object Storage", "matches": 1 },
+          { "kind": "testid", "attribute": "data-testid", "value": "sidebar-nav-r2", "css": "[data-testid=\"sidebar-nav-r2\"]", "matches": 1 },
+          { "kind": "text", "value": "R2 Object Storage", "exact": true, "matches": 1 },
+          { "kind": "css", "css": "nav ul > li:nth-of-type(9) > a", "matches": 1 },
+          { "kind": "xpath", "xpath": "/html/body/div[1]/div/nav/ul/li[9]/a", "matches": 1 }
+        ],
+        "bbox": { "x": 24, "y": 498, "width": 208, "height": 32 }, "inShadowDom": false
+      },
+      "value": null, "key": null, "redacted": false, "redactedKind": null,
+      "after": { "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/r2/overview", "urlPattern": "https://dash.cloudflare.com/*/r2/overview", "title": "R2 Overview | Cloudflare" },
+      "screenshot": "steps/step-04.webp",
+      "instruction": "Click the \"R2 Object Storage\" link.", "edited": false
+    },
+    {
+      "index": 5, "id": "s_u1V2w3X4y5", "action": "click", "timestampMs": 27400, "videoMs": 24400,
+      "page": { "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/r2/overview", "urlPattern": "https://dash.cloudflare.com/*/r2/overview", "title": "R2 Overview | Cloudflare" },
+      "frame": null,
+      "target": {
+        "role": "button", "name": "Create bucket", "tag": "a", "text": null, "label": null,
+        "placeholder": null, "inputType": null,
+        "selectors": [
+          { "kind": "role", "role": "button", "name": "Create bucket", "matches": 1 },
+          { "kind": "testid", "attribute": "data-testid", "value": "r2-create-bucket", "css": "[data-testid=\"r2-create-bucket\"]", "matches": 1 },
+          { "kind": "css", "css": "main header > a.c_button", "matches": 1 },
+          { "kind": "text", "value": "Create bucket", "exact": true, "matches": 2, "nth": 0 },
+          { "kind": "xpath", "xpath": "/html/body/div[1]/div/main/header/a", "matches": 1 }
+        ],
+        "bbox": { "x": 1186, "y": 148, "width": 134, "height": 36 }, "inShadowDom": false
+      },
+      "value": null, "key": null, "redacted": false, "redactedKind": null,
+      "after": { "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/r2/new", "urlPattern": "https://dash.cloudflare.com/*/r2/new", "title": "Create a bucket | Cloudflare" },
+      "screenshot": "steps/step-05.webp",
+      "instruction": "Click the \"Create bucket\" button.", "edited": false
+    },
+    {
+      "index": 6, "id": "s_z6A7b8C9d0", "action": "type", "timestampMs": 41030, "videoMs": 38030,
+      "page": { "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/r2/new", "urlPattern": "https://dash.cloudflare.com/*/r2/new", "title": "Create a bucket | Cloudflare" },
+      "frame": null,
+      "target": {
+        "role": "textbox", "name": "Bucket name", "tag": "input", "text": null, "label": "Bucket name",
+        "placeholder": "my-bucket", "inputType": "text",
+        "selectors": [
+          { "kind": "role", "role": "textbox", "name": "Bucket name", "matches": 1 },
+          { "kind": "label", "value": "Bucket name", "matches": 1 },
+          { "kind": "id", "css": "#bucket-name", "matches": 1 },
+          { "kind": "css", "css": "main form input[name=\"name\"]", "matches": 1 },
+          { "kind": "xpath", "xpath": "/html/body/div[1]/div/main/form/div[1]/input", "matches": 1 }
+        ],
+        "bbox": { "x": 296, "y": 236, "width": 480, "height": 40 }, "inShadowDom": false
+      },
+      "value": "team-videos", "key": "Enter", "redacted": false, "redactedKind": null,
+      "after": { "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/r2/default/buckets/team-videos", "urlPattern": "https://dash.cloudflare.com/*/r2/default/buckets/team-videos", "title": "team-videos | R2 | Cloudflare" },
+      "screenshot": "steps/step-06.webp",
+      "instruction": "Type \"team-videos\" in the \"Bucket name\" field, then press Enter.", "edited": false
+    }
+  ]
+}

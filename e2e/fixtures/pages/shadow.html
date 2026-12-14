@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Shadow page</title><script src="watch.js"></script>
+<style>body { margin: 0; padding: 40px; font: 16px system-ui, sans-serif; background: #fff; }</style></head>
+<body>
+<h1>Shadow page</h1>
+<x-toolbar></x-toolbar>
+<script>
+  customElements.define('x-toolbar', class extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: 'open' });
+      const b = document.createElement('button');
+      b.className = 'save';
+      b.textContent = 'Save draft';
+      const field = document.createElement('input');
+      field.setAttribute('aria-label', 'Draft title');
+      root.append(field, b);
+    }
+  });
+</script>
+</body>
+</html>

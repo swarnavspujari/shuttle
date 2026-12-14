@@ -1,0 +1,241 @@
+// @ts-check
+/**
+ * The viewer page (screens.md 12.1 video, 12.2 steps-only). Server-rendered so it works without
+ * JavaScript; viewer.js adds tabs, seek, search, step sync, speed and Copy for AI. Every value
+ * from the video (title, transcript, steps, page addresses) is escaped by `html`. Page addresses
+ * are text, never links. The video id never appears here, only the slug.
+ */
+import { html } from '../html.js';
+import { documentHtml, formatDate, formatDuration, icon } from './layout.js';
+import { playerHtml } from './player.js';
+
+/**
+ * @typedef {{ startMs: number, endMs: number, text: string }} Cue
+ * @typedef {{ language: string, cues: Cue[] }} TranscriptDoc
+ * @typedef {{ index: number, instruction: string, videoMs: number|null, screenshot: string|null, pageUrl: string }} StepView
+ * @typedef {{ width: number, height: number }|null} ShotSize
+ */
+
+/** Characters that must never reach the page from recorded text (bidi and control). */
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g;
+
+/** @param {unknown} s @param {number} max */
+export function cleanText(s, max) {
+  return typeof s === 'string' ? s.replace(CONTROL, '').slice(0, max) : '';
+}
+
+/**
+ * Steps from a parsed pattern.json, defensively (the file was checked on the way in, but only for
+ * size and shape).
+ * @param {any} pattern
+ * @returns {StepView[]}
+ */
+export function stepsFromPattern(pattern) {
+  if (!pattern || !Array.isArray(pattern.steps)) return [];
+  return pattern.steps.slice(0, 300).map((/** @type {any} */ s, /** @type {number} */ i) => ({
+    index: i + 1,
+    instruction: cleanText(s && s.instruction, 300) || `Step ${i + 1}`,
+    videoMs: s && Number.isSafeInteger(s.videoMs) && s.videoMs >= 0 ? s.videoMs : null,
+    screenshot: s && typeof s.screenshot === 'string' && /^steps\/step-\d{2,3}\.webp$/.test(s.screenshot) ? s.screenshot : null,
+    pageUrl: cleanText(s && s.page && s.page.url, 2048),
+  }));
+}
+
+/**
+ * Screenshot size from pattern.viewport (CSS px), so the page reserves the right space before the
+ * lazy images load. Screenshots are at most 1600 px wide (STEP_SHOT_MAX_WIDTH).
+ * @param {any} pattern
+ * @returns {ShotSize}
+ */
+export function shotSize(pattern) {
+  const vp = pattern && pattern.viewport;
+  if (!vp || !Number.isSafeInteger(vp.width) || !Number.isSafeInteger(vp.height) || vp.width < 100 || vp.height < 100) return null;
+  const w = Math.min(1600, vp.width);
+  return { width: w, height: Math.round((vp.height * w) / vp.width) };
+}
+
+/**
+ * @param {any} transcript parsed transcript.json
+ * @returns {TranscriptDoc|null}
+ */
+export function transcriptFrom(transcript) {
+  if (!transcript || !Array.isArray(transcript.cues)) return null;
+  return {
+    language: typeof transcript.language === 'string' && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(transcript.language)
+      ? transcript.language
+      : 'en',
+    cues: transcript.cues
+      .filter((/** @type {any} */ c) => c && Number.isSafeInteger(c.startMs) && typeof c.text === 'string')
+      .slice(0, 20000)
+      .map((/** @type {any} */ c) => ({ startMs: c.startMs, endMs: c.endMs, text: cleanText(c.text, 2000) })),
+  };
+}
+
+/**
+ * The name the browser saves the steps file under: the title as plain file-name characters, then
+ * "-steps.json" ("Create-an-R2-bucket-steps.json").
+ * @param {string} title
+ */
+export function stepsFileName(title) {
+  const base = title
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60)
+    .replace(/-+$/, '');
+  return `${base || 'shuttle'}-steps.json`;
+}
+
+/**
+ * "Copy for AI" (JS), the main button, with its no-JS link "Open text for AI" (screens.md 12.1).
+ * @param {string} slug
+ * @param {boolean} hasAi
+ * @param {string} [size] extra button class
+ */
+function copyForAi(slug, hasAi, size = '') {
+  if (!hasAi) return '';
+  const cls = size ? `n-btn n-btn-primary ${size}` : 'n-btn n-btn-primary';
+  return html`<button class="${cls}" type="button" data-copy-ai data-js hidden>${icon('agent')}<span>Copy for AI</span></button><a class="${cls}" href="/v/${slug}/ai.md" data-nojs>${icon('agent')}<span>Open text for AI</span></a>`;
+}
+
+/** @param {TranscriptDoc|null} transcript */
+function transcriptPanel(transcript) {
+  let content;
+  if (!transcript) {
+    content = html`<p class="v-empty n-muted">The transcript isn't ready yet.</p>`;
+  } else if (transcript.cues.length === 0) {
+    content = html`<p class="v-empty n-muted">No speech found in this video.</p>`;
+  } else {
+    content = html`<div class="v-search" data-js hidden>
+      <div class="v-search-row">
+        <div class="n-input-wrap v-search-field">${icon('search')}<input class="n-input" type="search" placeholder="Search transcript" aria-label="Search transcript" aria-keyshortcuts="/" autocomplete="off" data-search></div>
+        <button class="n-btn v-search-copy" type="button" data-copy-transcript>${icon('copy')}<span>Copy</span></button>
+      </div>
+      <div class="v-search-nav" data-search-nav hidden>
+        <span class="v-search-count n-caption n-muted" aria-live="polite" data-search-count></span>
+        <button class="n-iconbtn n-iconbtn-sm v-prev" type="button" aria-label="Previous match" title="Previous match" data-prev>${icon('chevron-down')}</button>
+        <button class="n-iconbtn n-iconbtn-sm" type="button" aria-label="Next match" title="Next match" data-next>${icon('chevron-down')}</button>
+      </div>
+    </div>
+    <ol class="n-transcript v-lines" data-lines>${transcript.cues.map(
+      (c) => html`<li><button class="n-tline" type="button" data-ms="${c.startMs}"><span class="n-tline-time">${formatDuration(c.startMs)}</span><span class="n-tline-text">${c.text}</span></button></li>`,
+    )}</ol>`;
+  }
+  return html`<section class="v-panel" id="panel-transcript" data-panel="transcript" aria-labelledby="h-transcript">
+    <h2 class="n-subtitle v-panel-title" id="h-transcript" data-panel-title>Transcript</h2>
+    ${content}
+  </section>`;
+}
+
+/**
+ * @param {string} slug
+ * @param {StepView[]} steps
+ * @param {{ hasAi: boolean, hasPatternMd: boolean, hasPatternJson: boolean, withVideo: boolean, shot: ShotSize, title: string }} o
+ */
+function stepsPanel(slug, steps, o) {
+  return html`<section class="v-panel" id="panel-steps" data-panel="steps" aria-labelledby="h-steps">
+    <h2 class="n-subtitle v-panel-title${o.withVideo ? '' : ' n-vh'}" id="h-steps" data-panel-title>Steps</h2>
+    <div class="v-steps-actions">
+      ${o.withVideo ? copyForAi(slug, o.hasAi, 'n-btn-sm') : ''}
+      ${o.hasPatternMd ? html`<a class="n-btn n-btn-sm" href="/v/${slug}/pattern.md">${icon('external')}<span>Open as text</span></a>` : ''}
+      ${o.hasPatternJson ? html`<a class="n-btn n-btn-sm" href="/v/${slug}/pattern.json" download="${stepsFileName(o.title)}">${icon('download')}<span>Download steps file</span></a>` : ''}
+    </div>
+    <ol class="n-steps v-steps" data-steps>${steps.map(
+      (s) => html`<li class="n-step" id="step-${s.index}"${s.videoMs !== null ? html` data-ms="${s.videoMs}"` : ''}>
+        <div class="n-step-body">
+          <p class="n-step-title">${s.instruction}</p>
+          ${s.screenshot
+            ? html`<a class="n-step-shot v-shot" href="/v/${slug}/${s.screenshot}" data-shot data-step="${s.index}"><img src="/v/${slug}/${s.screenshot}" alt="${s.instruction}"${o.shot ? html` width="${o.shot.width}" height="${o.shot.height}"` : ''} loading="lazy" decoding="async"></a>`
+            : html`<p class="v-step-nopic n-caption n-muted">No picture</p>`}
+          ${s.pageUrl ? html`<p class="v-step-page n-caption"><span class="n-muted">Page: </span><span class="n-mono">${s.pageUrl}</span></p>` : ''}
+          ${s.videoMs !== null && o.withVideo
+            ? html`<div class="n-step-meta"><button class="n-tline-time v-step-time" type="button" data-ms="${s.videoMs}" aria-label="Play from ${formatDuration(s.videoMs)}">${formatDuration(s.videoMs)}</button></div>`
+            : ''}
+        </div>
+      </li>`,
+    )}</ol>
+  </section>`;
+}
+
+/**
+ * @param {{
+ *   slug: string, title: string, kind: 'video'|'steps', createdAt: number, durationMs: number,
+ *   mediaType: string|null, hasPoster: boolean, files: Set<string>, allowDownload: boolean,
+ *   transcript: TranscriptDoc|null, steps: StepView[], shot?: ShotSize
+ * }} v
+ */
+export function viewerDocument(v) {
+  const { slug } = v;
+  const hasAi = v.files.has('ai.md');
+  const withVideo = v.kind === 'video';
+  const hasSteps = v.steps.length > 0;
+  const metaParts = [formatDate(v.createdAt)];
+  if (withVideo) metaParts.push(formatDuration(v.durationMs));
+  if (hasSteps || !withVideo) metaParts.push(`${v.steps.length} ${v.steps.length === 1 ? 'step' : 'steps'}`);
+  const stepsFirst = withVideo && hasSteps && !v.transcript;
+  const panelOpts = {
+    hasAi,
+    hasPatternMd: v.files.has('pattern.md'),
+    hasPatternJson: v.files.has('pattern.json'),
+    withVideo,
+    shot: v.shot || null,
+    title: v.title,
+  };
+
+  const header = html`<header class="v-head">
+    <div class="v-head-text">
+      <h1 class="n-title v-title">${v.title}</h1>
+      <p class="v-meta n-muted">${metaParts.join(' · ')}</p>
+    </div>
+    <div class="v-actions">
+      ${copyForAi(slug, hasAi)}
+      ${v.allowDownload && withVideo ? html`<a class="n-btn" href="/v/${slug}/download">${icon('download')}<span>Download</span></a>` : ''}
+    </div>
+  </header>`;
+
+  let main;
+  if (withVideo) {
+    const tabs = [
+      html`<button class="v-tab" role="tab" type="button" id="tab-transcript" aria-controls="panel-transcript" data-tab="transcript">Transcript</button>`,
+      hasSteps
+        ? html`<button class="v-tab" role="tab" type="button" id="tab-steps" aria-controls="panel-steps" data-tab="steps">Steps <span class="n-pill">${v.steps.length}</span></button>`
+        : '',
+    ];
+    const panels = [transcriptPanel(v.transcript), hasSteps ? stepsPanel(slug, v.steps, panelOpts) : ''];
+    main = html`<main class="v-main v-main-video">
+    <section class="v-player-col" aria-label="Video">
+      ${playerHtml({
+        slug,
+        durationMs: v.durationMs,
+        hasPoster: v.hasPoster,
+        captionsLanguage: v.files.has('captions.vtt') ? (v.transcript ? v.transcript.language : 'en') : null,
+      })}
+    </section>
+    <section class="v-side" aria-label="Transcript and steps" data-first="${stepsFirst ? 'steps' : 'transcript'}">
+      <div class="n-tabs v-tabs" role="tablist" aria-label="Transcript and steps" data-tabs hidden>${stepsFirst ? [tabs[1], tabs[0]] : tabs}</div>
+      ${stepsFirst ? [panels[1], panels[0]] : panels}
+    </section>
+  </main>`;
+  } else {
+    main = html`<main class="v-main v-main-steps">
+    ${hasSteps ? stepsPanel(slug, v.steps, panelOpts) : html`<p class="v-empty n-muted">This Pattern has no steps yet.</p>`}
+  </main>`;
+  }
+
+  const dialog = html`<dialog class="n-dialog v-shot-dialog" aria-labelledby="shot-title" data-shot-dialog>
+    <div class="v-shot-dialog-head">
+      <h2 class="n-strong" id="shot-title" data-shot-title>Step screenshot</h2>
+      <button class="n-iconbtn" type="button" aria-label="Close" title="Close" data-shot-close>${icon('close')}</button>
+    </div>
+    <img class="v-shot-full" alt="" data-shot-img>
+  </dialog>`;
+
+  const body = html`<div class="v-page${withVideo ? '' : ' v-page-steps'}">
+  ${header}
+  ${main}
+  <footer class="v-foot n-caption n-muted">Shared with Shuttle</footer>
+</div>
+${dialog}`;
+  return documentHtml({ title: v.title, body, page: 'viewer' });
+}

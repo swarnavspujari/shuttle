@@ -1,0 +1,520 @@
+/* Shuttle viewer page: layout only. Colors, type, spacing and components come from the Notions
+ * design system (tokens.css, base.css, shuttle.css, copied from the extension by
+ * scripts/sync-ui.mjs). No web fonts, no remote assets. */
+
+.v-icon-32 {
+  width: 32px;
+  height: 32px;
+}
+
+/* Page ------------------------------------------------------------------------------------- */
+
+.v-page {
+  display: grid;
+  gap: var(--space-6);
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: var(--space-8) var(--gutter) var(--space-6);
+}
+
+.v-page-steps {
+  max-width: calc(760px + 2 * var(--gutter));
+}
+
+.v-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.v-head-text {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.v-title {
+  overflow-wrap: anywhere;
+}
+
+.v-meta {
+  font-variant-numeric: tabular-nums;
+}
+
+.v-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.v-foot {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+/* Video page: player, then the side panel (one column under 1024 px) -------------------------- */
+
+.v-main-video {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.v-player-col {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* The player: the design system's player chrome (shuttle.css) plus the parts the viewer adds ---- */
+
+.v-player {
+  box-shadow: var(--shadow-1);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.v-player > video {
+  display: block;
+  background: #0c0d0e;
+  cursor: pointer;
+}
+
+.v-player:fullscreen {
+  aspect-ratio: auto;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.v-player:-webkit-full-screen {
+  aspect-ratio: auto;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Playing and untouched for a moment: the bar fades out (it stays while a control has keyboard
+ * focus, and while the video is paused). The duration tokens are ~0 with reduced motion. */
+.v-bar {
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+.v-player.is-idle:not(:has(:focus-visible)) .v-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.v-player.is-idle:not(:has(:focus-visible)) .v-captions {
+  bottom: var(--space-4);
+}
+
+.v-captions {
+  pointer-events: none;
+  white-space: pre-line;
+  transition: bottom var(--dur-base) var(--ease-out);
+}
+
+/* The seek bar: a 24 px strip with a bigger invisible target around it (touch). */
+.v-scrub {
+  touch-action: none;
+  border-radius: var(--radius-sm);
+}
+
+.v-scrub::before {
+  content: '';
+  position: absolute;
+  inset: -10px 0;
+}
+
+.v-scrub:focus-visible .n-scrub-thumb {
+  box-shadow:
+    0 0 0 2px #0c0d0e,
+    0 0 0 4px var(--focus);
+}
+
+.v-scrub:focus-visible {
+  outline: 0;
+}
+
+.v-pbtn {
+  flex: none;
+}
+
+.v-volume {
+  flex: none;
+  width: 72px;
+  height: 24px;
+  margin: 0 var(--space-1);
+  background: transparent;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.v-rate {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  text-align: center;
+}
+
+.v-rate option {
+  background: #1a1b1e;
+  color: #ffffff;
+}
+
+.v-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.v-tabs {
+  flex: none;
+  padding: 0 var(--space-3);
+}
+
+.v-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-4);
+}
+
+.v-panel:focus-visible {
+  outline-offset: -2px;
+}
+
+.v-panel + .v-panel {
+  border-top: 1px solid var(--line);
+}
+
+.v-tabs:not([hidden]) ~ .v-panel {
+  border-top: 0;
+}
+
+.v-empty {
+  padding: var(--space-4) 0;
+}
+
+@media (min-width: 1024px) {
+  .v-main-video {
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
+
+  /* With tabs (JavaScript on) the side panel stays in view and scrolls inside; without them the
+   * two panels are stacked at full height. */
+  .v-side:has(> .v-tabs:not([hidden])) {
+    position: sticky;
+    top: var(--space-4);
+    max-height: calc(100vh - 2 * var(--space-4));
+  }
+
+  .v-side:has(> .v-tabs:not([hidden])) > .v-panel {
+    flex: 1 1 auto;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Transcript ------------------------------------------------------------------------------- */
+
+.v-search {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.v-search-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.v-search-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.v-search-copy {
+  flex: none;
+  height: var(--control-lg);
+}
+
+.v-search-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-sm);
+}
+
+.v-search-count {
+  flex: 1;
+  min-width: 0;
+}
+
+.v-prev .n-icon {
+  transform: rotate(180deg);
+}
+
+.v-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.n-tline {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.n-tline .n-tline-time {
+  padding: 0;
+}
+
+.n-tline-text {
+  overflow-wrap: anywhere;
+}
+
+.n-tline mark.v-mark-current {
+  background: var(--warn);
+  box-shadow: 0 0 0 1px var(--warn);
+  color: var(--surface);
+}
+
+/* Steps ------------------------------------------------------------------------------------ */
+
+.v-steps-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.v-steps {
+  margin: 0;
+  padding: 0;
+}
+
+.v-shot {
+  display: block;
+  cursor: zoom-in;
+}
+
+.v-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  background: var(--sunken);
+}
+
+.v-step-page {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+  min-width: 0;
+}
+
+.v-step-page .n-mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.v-step-time {
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.v-main-steps {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.v-main-steps .v-panel {
+  padding: 0;
+}
+
+.v-main-steps .n-step-shot {
+  aspect-ratio: auto;
+}
+
+.v-main-steps .v-shot img {
+  height: auto;
+}
+
+/* Screenshot dialog ------------------------------------------------------------------------ */
+
+.v-shot-dialog {
+  width: min(1200px, calc(100vw - 32px));
+}
+
+.v-shot-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.v-shot-full {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(100vh - 140px);
+  object-fit: contain;
+  background: var(--sunken);
+}
+
+/* State pages and the password gate: one centered 480 px card ------------------------------- */
+
+.v-state {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-6);
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: var(--space-6) var(--space-4);
+}
+
+.v-state-card {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  width: min(480px, calc(100vw - 32px));
+  padding: var(--space-8) var(--space-6);
+  box-shadow: var(--shadow-1);
+  text-align: center;
+}
+
+.v-state-art {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: var(--space-1);
+  border-radius: var(--radius-xl);
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+
+.v-gate-lock {
+  width: 64px;
+  height: 64px;
+}
+
+.v-state-text {
+  max-width: 40ch;
+  color: var(--muted);
+}
+
+/* The logo image (the 32 px drawing): its own dark tile and light edge read well on the light
+ * and the dark page. */
+.v-state-mark {
+  display: block;
+  width: 32px;
+  height: 32px;
+}
+
+.v-gate-form {
+  display: grid;
+  gap: var(--space-4);
+  width: 100%;
+  margin-top: var(--space-2);
+  text-align: left;
+}
+
+.v-gate-noscript {
+  margin-top: var(--space-2);
+  text-align: left;
+}
+
+/* Small screens ---------------------------------------------------------------------------- */
+
+@media (max-width: 599px) {
+  .v-page {
+    padding-top: var(--space-5);
+    gap: var(--space-5);
+  }
+
+  .v-title {
+    font-size: var(--fs-subtitle);
+    line-height: var(--lh-subtitle);
+  }
+
+  .v-actions {
+    width: 100%;
+  }
+
+  .v-state-card {
+    padding: var(--space-6) var(--space-4);
+  }
+
+  /* The player on a phone: every control is a 40 px target, the volume level is the phone's
+   * own buttons (the slider is hidden; Mute stays), and the bar takes less of the picture. */
+  .v-bar {
+    padding-top: var(--space-4);
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
+  }
+
+  .v-player .n-iconbtn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .v-volume {
+    display: none;
+  }
+
+  .n-player-speed {
+    height: 32px;
+  }
+
+  .n-player-big {
+    top: 40%;
+    width: 64px;
+    height: 64px;
+  }
+
+  .v-captions {
+    right: var(--space-3);
+    bottom: 96px;
+    left: var(--space-3);
+  }
+
+  .v-captions > span {
+    font-size: var(--fs-body);
+    line-height: 22px;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .v-player .n-iconbtn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .v-scrub::before {
+    inset: -14px 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .v-state-art,
+  .v-side {
+    border: 1px solid CanvasText;
+  }
+}

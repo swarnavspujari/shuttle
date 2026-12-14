@@ -1,0 +1,23 @@
+{
+  "name": "shuttle-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Shuttle server: a Cloudflare Worker with R2, D1, Workers AI and rate limiting, plain JavaScript modules with JSDoc.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "deploy": "node scripts/setup.mjs --deploy-only",
+    "update": "node scripts/setup.mjs --deploy-only",
+    "dev": "node scripts/dev.mjs",
+    "sync-ui": "node scripts/sync-ui.mjs",
+    "test": "node --experimental-sqlite --no-warnings --test --test-reporter=spec \"test/*.test.js\"",
+    "test:local": "node scripts/local-e2e.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.171.0"
+  }
+}

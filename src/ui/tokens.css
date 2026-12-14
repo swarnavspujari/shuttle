@@ -1,0 +1,202 @@
+/* Notions: the shared design tokens of Thimble and Shuttle (siblings of Spool).
+ * Everything above the "Product accent" block is identical in both repos. Link this file
+ * before base.css. Tokens sit on :root and :host so in-page UI inside a shadow root gets them
+ * too. Light and dark follow the system. No web fonts, no remote assets. */
+
+:root,
+:host {
+  color-scheme: light dark;
+
+  /* Neutrals: linen and graphite ----------------------------------------------------------- */
+  --bg: #f6f5f2; /* page */
+  --surface: #ffffff; /* cards, inputs, popup body */
+  --raised: #ffffff; /* the selected segment, menus */
+  --sunken: #eeede8; /* tracks, wells */
+  --text: #1a1b1e;
+  --muted: #5c5f66; /* secondary text, still 5.9:1 on --bg */
+  --line: #e3e2dd; /* dividers; decorative only */
+  --outline: #85878e; /* control borders: 3:1 or more on --bg and --surface */
+  --hover: #efeee9;
+  --press: #e6e5df;
+  --skeleton: #ebeae5;
+  --ink: #1c1d20; /* the logo tile and the tooltip, in both modes */
+  --on-ink: #f3f3f1;
+  --scrim: rgba(17, 18, 20, 0.45);
+
+  /* Status ------------------------------------------------------------------------------------ */
+  --success: #1d7a3e;
+  --success-bg: #e5f4ea;
+  --warn: #8f5500;
+  --warn-bg: #fdf1dc;
+  --danger: #c0262d;
+  --danger-bg: #fdeceb;
+  --danger-hover: #a51f26;
+  --on-danger: #ffffff;
+
+  /* Elevation: a hairline plus a soft shadow ---------------------------------------------------- */
+  --shadow-1: 0 0 0 1px rgba(26, 27, 30, 0.08), 0 1px 2px rgba(26, 27, 30, 0.08);
+  --shadow-2: 0 0 0 1px rgba(26, 27, 30, 0.08), 0 4px 12px rgba(26, 27, 30, 0.1);
+  --shadow-3: 0 0 0 1px rgba(26, 27, 30, 0.08), 0 16px 40px rgba(26, 27, 30, 0.18);
+
+  /* Type: system fonts only. Display face from 20 px up. ------------------------------------ */
+  --font-text: system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI',
+    Roboto, Cantarell, sans-serif;
+  --font-display: system-ui, -apple-system, 'Segoe UI Variable Display', 'Segoe UI Variable',
+    'Segoe UI', Roboto, Cantarell, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+  --fs-caption: 12px;
+  --lh-caption: 16px;
+  --fs-body: 14px;
+  --lh-body: 20px;
+  --fs-body-lg: 16px;
+  --lh-body-lg: 24px;
+  --fs-subtitle: 20px;
+  --lh-subtitle: 28px;
+  --fs-title: 28px;
+  --lh-title: 36px;
+  --fs-display: 40px;
+  --lh-display: 48px;
+  --fw-regular: 400;
+  --fw-strong: 600;
+
+  /* Space: a 4 px grid -------------------------------------------------------------------------- */
+  --space-0: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Shape: 4 keycaps, 6 chips, 8 controls, 12 cards, 16 sheets. The logo tile is 22% of its side. */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
+  /* Controls: every target is 24 px or more */
+  --control-sm: 28px;
+  --control: 32px;
+  --control-lg: 40px;
+
+  /* Layout */
+  --page-max: 1232px;
+  --gutter: 24px;
+  --bar-height: 56px;
+  --popup-width: 360px;
+
+  /* Motion: "the pull of a thread". Fast out, soft landing, nothing over 240 ms. ----------- */
+  --dur-instant: 80ms;
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-slow: 240ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1); /* things arriving */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1); /* things leaving */
+  --ease-move: cubic-bezier(0.4, 0, 0.2, 1); /* things moving on screen */
+
+  /* Layers. The in-page layers sit above almost any page. */
+  --z-raised: 10;
+  --z-sticky: 100;
+  --z-popover: 1000;
+  --z-toast: 1100;
+  --z-dialog: 1200;
+  --z-tooltip: 1300;
+  --z-page-overlay: 2147483600;
+  --z-page-controls: 2147483640;
+
+  /* Focus ring: 2 px in the accent's text color, 2 px away from the control */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root,
+  :host {
+    --bg: #111214;
+    --surface: #1a1b1e;
+    --raised: #26282c;
+    --sunken: #0c0d0e;
+    --text: #ecedef;
+    --muted: #a3a6ad;
+    --line: #2b2d31;
+    --outline: #75787f;
+    --hover: #24262a;
+    --press: #2e3034;
+    --skeleton: #24262a;
+    --ink: #2a2c30;
+    --on-ink: #f3f3f1;
+    --scrim: rgba(0, 0, 0, 0.6);
+
+    --success: #5fd38a;
+    --success-bg: #15291d;
+    --warn: #ffc046;
+    --warn-bg: #33280f;
+    --danger: #ff8a84;
+    --danger-bg: #3a1c1c;
+    --danger-hover: #ffaaa5;
+    --on-danger: #111214;
+
+    --shadow-1: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-2: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 6px 16px rgba(0, 0, 0, 0.45);
+    --shadow-3: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 20px 48px rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* Reduced motion: no movement and no fades. State changes are instant. */
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  :host {
+    --dur-instant: 0.01ms;
+    --dur-fast: 0.01ms;
+    --dur-base: 0.01ms;
+    --dur-slow: 0.01ms;
+  }
+}
+
+/* Product accent: Shuttle, cornflower thread -----------------------------------------------
+ * The only block that differs from Thimble's tokens.css. Fills are bright with dark ink on
+ * them (as in Spool); --accent-text is the accent tuned for text on --bg and --surface.
+ * Recording red is Shuttle's alone: it means "the camera and mic are on", nothing else. */
+
+:root,
+:host {
+  --accent: #6fa3ff;
+  --accent-hover: #86b2ff;
+  --accent-press: #5a93f5;
+  --on-accent: #121315;
+  --accent-text: #2357c4;
+  --accent-text-hover: #1a4399;
+  --accent-edge: #2357c4;
+  --accent-tint: #e7efff;
+  --accent-tint-soft: #f2f6ff;
+  --accent-shade: #2f63c9; /* wound thread on the mark, graphic only */
+  --focus: #2357c4;
+
+  --rec: #e5484d; /* the dot: 3.6:1 on --bg */
+  --rec-strong: #cd2b31; /* the Record button: white text 5.3:1 */
+  --on-rec: #ffffff;
+  --rec-text: #c4262e;
+  --rec-tint: #fdeceb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root,
+  :host {
+    --accent-text: #8fb8ff;
+    --accent-text-hover: #b5cfff;
+    --accent-edge: #8fb8ff;
+    --accent-tint: #1b2540;
+    --accent-tint-soft: #182035;
+    --focus: #8fb8ff;
+
+    --rec: #ff5a5f;
+    --rec-text: #ff7b7f;
+    --rec-tint: #3a1c1c;
+  }
+}

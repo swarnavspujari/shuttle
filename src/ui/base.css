@@ -1,0 +1,1621 @@
+/* Notions: shared components of Thimble and Shuttle. Identical in both repos. Needs tokens.css
+ * (link it first). Every class starts with `n-`. State classes (.is-hover, .is-active,
+ * .is-focus) mirror the pseudo-classes, so a page or a specimen can show a state on purpose.
+ *
+ * Contents: reset, type, focus, icons, app bar, buttons, icon buttons, keycaps, switch,
+ * segmented control, text input, select, checkbox, card, list row, notice, toast, tooltip,
+ * badge, progress, empty state, dialog and sheet, tabs, skeleton, forced colors. */
+
+/* Reset ------------------------------------------------------------------------------------ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-text);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+blockquote {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+}
+
+img,
+svg,
+video {
+  display: block;
+  max-width: 100%;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* Type: caption 12/16, body 14/20, body-lg 16/24, subtitle 20/28, title 28/36, display 40/48 */
+
+.n-display,
+.n-title,
+.n-subtitle {
+  font-family: var(--font-display);
+  font-weight: var(--fw-strong);
+  letter-spacing: -0.01em;
+}
+
+.n-display {
+  font-size: var(--fs-display);
+  line-height: var(--lh-display);
+  letter-spacing: -0.02em;
+}
+
+.n-title {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  overflow-wrap: anywhere;
+}
+
+.n-subtitle {
+  font-size: var(--fs-subtitle);
+  line-height: var(--lh-subtitle);
+}
+
+.n-body-lg {
+  font-size: var(--fs-body-lg);
+  line-height: var(--lh-body-lg);
+}
+
+.n-caption {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.n-strong {
+  font-weight: var(--fw-strong);
+}
+
+.n-muted {
+  color: var(--muted);
+}
+
+.n-mono {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.n-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.n-vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+a {
+  color: var(--accent-text);
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  color: var(--accent-text-hover);
+}
+
+/* Focus: one ring for everything. 2 px in the accent's text color, 2 px out. */
+
+:focus-visible,
+.is-focus {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+/* Icons: the SVG files are masks, so they take the text color. 16, 20 or 24 px. */
+
+.n-icon {
+  display: inline-block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background-color: currentColor;
+  forced-color-adjust: none;
+  -webkit-mask: none center / contain no-repeat;
+  mask: none center / contain no-repeat;
+}
+
+.n-icon-16 {
+  width: 16px;
+  height: 16px;
+}
+
+.n-icon-24 {
+  width: 24px;
+  height: 24px;
+}
+
+.n-i-copy { -webkit-mask-image: url(../../icons/copy.svg); mask-image: url(../../icons/copy.svg); }
+.n-i-check { -webkit-mask-image: url(../../icons/check.svg); mask-image: url(../../icons/check.svg); }
+.n-i-close { -webkit-mask-image: url(../../icons/close.svg); mask-image: url(../../icons/close.svg); }
+.n-i-chevron-down { -webkit-mask-image: url(../../icons/chevron-down.svg); mask-image: url(../../icons/chevron-down.svg); }
+.n-i-chevron-right { -webkit-mask-image: url(../../icons/chevron-right.svg); mask-image: url(../../icons/chevron-right.svg); }
+.n-i-settings { -webkit-mask-image: url(../../icons/settings.svg); mask-image: url(../../icons/settings.svg); }
+.n-i-download { -webkit-mask-image: url(../../icons/download.svg); mask-image: url(../../icons/download.svg); }
+.n-i-folder { -webkit-mask-image: url(../../icons/folder.svg); mask-image: url(../../icons/folder.svg); }
+.n-i-link { -webkit-mask-image: url(../../icons/link.svg); mask-image: url(../../icons/link.svg); }
+.n-i-lock { -webkit-mask-image: url(../../icons/lock.svg); mask-image: url(../../icons/lock.svg); }
+.n-i-unlock { -webkit-mask-image: url(../../icons/unlock.svg); mask-image: url(../../icons/unlock.svg); }
+.n-i-eye { -webkit-mask-image: url(../../icons/eye.svg); mask-image: url(../../icons/eye.svg); }
+.n-i-eye-off { -webkit-mask-image: url(../../icons/eye-off.svg); mask-image: url(../../icons/eye-off.svg); }
+.n-i-trash { -webkit-mask-image: url(../../icons/trash.svg); mask-image: url(../../icons/trash.svg); }
+.n-i-info { -webkit-mask-image: url(../../icons/info.svg); mask-image: url(../../icons/info.svg); }
+.n-i-warning { -webkit-mask-image: url(../../icons/warning.svg); mask-image: url(../../icons/warning.svg); }
+.n-i-external { -webkit-mask-image: url(../../icons/external.svg); mask-image: url(../../icons/external.svg); }
+.n-i-keyboard { -webkit-mask-image: url(../../icons/keyboard.svg); mask-image: url(../../icons/keyboard.svg); }
+.n-i-search { -webkit-mask-image: url(../../icons/search.svg); mask-image: url(../../icons/search.svg); }
+.n-i-more { -webkit-mask-image: url(../../icons/more.svg); mask-image: url(../../icons/more.svg); }
+.n-i-plus { -webkit-mask-image: url(../../icons/plus.svg); mask-image: url(../../icons/plus.svg); }
+.n-i-undo { -webkit-mask-image: url(../../icons/undo.svg); mask-image: url(../../icons/undo.svg); }
+.n-i-agent { -webkit-mask-image: url(../../icons/agent.svg); mask-image: url(../../icons/agent.svg); }
+.n-i-redo { -webkit-mask-image: url(../../icons/redo.svg); mask-image: url(../../icons/redo.svg); }
+.n-i-arrow-up { -webkit-mask-image: url(../../icons/arrow-up.svg); mask-image: url(../../icons/arrow-up.svg); }
+.n-i-arrow-down { -webkit-mask-image: url(../../icons/arrow-down.svg); mask-image: url(../../icons/arrow-down.svg); }
+.n-i-arrow-left { -webkit-mask-image: url(../../icons/arrow-left.svg); mask-image: url(../../icons/arrow-left.svg); }
+.n-i-arrow-right { -webkit-mask-image: url(../../icons/arrow-right.svg); mask-image: url(../../icons/arrow-right.svg); }
+.n-i-clock { -webkit-mask-image: url(../../icons/clock.svg); mask-image: url(../../icons/clock.svg); }
+.n-i-edit { -webkit-mask-image: url(../../icons/edit.svg); mask-image: url(../../icons/edit.svg); }
+.n-i-error { -webkit-mask-image: url(../../icons/error.svg); mask-image: url(../../icons/error.svg); }
+.n-i-grip { -webkit-mask-image: url(../../icons/grip.svg); mask-image: url(../../icons/grip.svg); }
+
+/* App bar ---------------------------------------------------------------------------------- */
+
+.n-appbar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.n-appbar-inner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: var(--page-max);
+  height: var(--bar-height);
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+}
+
+.n-glyph {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+.n-appname {
+  font-weight: var(--fw-strong);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.n-spacer {
+  flex: 1;
+}
+
+/* Buttons ---------------------------------------------------------------------------------- *
+ * .n-btn is the secondary button. Add -primary, -quiet or -danger; -sm or -lg; -block. */
+
+.n-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: var(--control);
+  min-width: var(--control);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: var(--fw-strong);
+  line-height: var(--lh-body);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-instant) var(--ease-out);
+}
+
+.n-btn .n-icon {
+  width: 16px;
+  height: 16px;
+  margin-left: -2px;
+}
+
+.n-btn:hover:not(:disabled),
+.n-btn.is-hover {
+  background: var(--hover);
+}
+
+.n-btn:active:not(:disabled),
+.n-btn.is-active {
+  background: var(--press);
+  transform: translateY(0.5px);
+}
+
+.n-btn:disabled,
+.n-btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.n-btn-sm {
+  height: var(--control-sm);
+  min-width: var(--control-sm);
+  padding: 0 var(--space-2);
+  gap: 6px;
+  font-size: var(--fs-caption);
+}
+
+.n-btn-lg {
+  height: var(--control-lg);
+  min-width: var(--control-lg);
+  padding: 0 var(--space-4);
+  border-radius: 10px;
+  font-size: var(--fs-body);
+}
+
+.n-btn-lg .n-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.n-btn-block {
+  display: flex;
+  width: 100%;
+}
+
+.n-btn-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.n-btn-primary:hover:not(:disabled),
+.n-btn-primary.is-hover {
+  background: var(--accent-hover);
+}
+
+.n-btn-primary:active:not(:disabled),
+.n-btn-primary.is-active {
+  background: var(--accent-press);
+}
+
+.n-btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.n-btn-quiet:hover:not(:disabled),
+.n-btn-quiet.is-hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.n-btn-quiet:active:not(:disabled),
+.n-btn-quiet.is-active {
+  background: var(--press);
+  color: var(--text);
+}
+
+.n-btn-danger {
+  border-color: transparent;
+  background: var(--danger);
+  color: var(--on-danger);
+}
+
+.n-btn-danger:hover:not(:disabled),
+.n-btn-danger.is-hover {
+  background: var(--danger-hover);
+}
+
+.n-btn-danger:active:not(:disabled),
+.n-btn-danger.is-active {
+  background: var(--danger-hover);
+}
+
+/* A text button that reads like a link */
+.n-btn-link {
+  height: auto;
+  min-height: 24px;
+  min-width: 0;
+  padding: 0 var(--space-1);
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent-text);
+}
+
+.n-btn-link:hover:not(:disabled),
+.n-btn-link.is-hover {
+  background: transparent;
+  color: var(--accent-text-hover);
+  text-decoration: underline;
+}
+
+/* Done: the page sets data-done for 1.5 s after a copy. Tint, edge, a check. */
+.n-btn[data-done],
+.n-btn[data-done]:hover:not(:disabled) {
+  border-color: var(--accent-edge);
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+
+.n-btn[data-done] .n-icon {
+  -webkit-mask-image: url(../../icons/check.svg);
+  mask-image: url(../../icons/check.svg);
+}
+
+/* Busy: the label stays, a small spinner replaces the icon */
+.n-btn[aria-busy='true'] {
+  cursor: progress;
+}
+
+.n-btn[aria-busy='true'] .n-icon {
+  -webkit-mask: none;
+  mask: none;
+  background: transparent;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: n-spin 720ms linear infinite;
+}
+
+@keyframes n-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* Icon buttons: square, transparent until hovered. Toggles use aria-pressed. */
+
+.n-iconbtn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--control);
+  height: var(--control);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.n-iconbtn:hover:not(:disabled),
+.n-iconbtn.is-hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.n-iconbtn:active:not(:disabled),
+.n-iconbtn.is-active {
+  background: var(--press);
+  color: var(--text);
+}
+
+.n-iconbtn[aria-pressed='true'] {
+  background: var(--accent-tint);
+  border-color: var(--accent-edge);
+  color: var(--accent-text);
+}
+
+.n-iconbtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.n-iconbtn-sm {
+  width: var(--control-sm);
+  height: var(--control-sm);
+}
+
+.n-iconbtn-sm .n-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.n-iconbtn-lg {
+  width: var(--control-lg);
+  height: var(--control-lg);
+  border-radius: 10px;
+}
+
+.n-iconbtn-lg .n-icon {
+  width: 24px;
+  height: 24px;
+}
+
+/* Keycaps: a key with a 2 px "thickness" below it */
+
+.n-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--outline);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-text);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-strong);
+  line-height: 1;
+}
+
+.n-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+/* A shortcut inside a filled button takes the button's ink */
+:is(.n-btn-primary, .n-btn-danger) .n-keys {
+  color: inherit;
+}
+
+:is(.n-btn-primary, .n-btn-danger) .n-kbd {
+  border-color: currentColor;
+  background: transparent;
+  color: inherit;
+}
+
+/* Switch: <input type="checkbox" role="switch" class="n-switch">
+ * A light knob in both themes. Off: a solid --outline track (3:1 on --bg and --surface; the knob
+ * is 3.2:1 on it), so "off" still reads as enabled. On: the accent track, and the knob gets a 1 px
+ * --on-accent ring, because a light knob on the bright accent alone is under 3:1. */
+
+.n-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  margin: 0;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-pill);
+  background: var(--outline);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-base) var(--ease-out),
+    border-color var(--dur-base) var(--ease-out);
+}
+
+.n-switch::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--on-ink);
+  box-shadow: var(--shadow-1);
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+
+.n-switch:checked {
+  border-color: var(--accent-edge);
+  background: var(--accent);
+}
+
+.n-switch:checked::before {
+  transform: translateX(16px);
+  box-shadow: 0 0 0 1px var(--on-accent);
+}
+
+.n-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Label rows for switches and checkboxes */
+.n-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  cursor: pointer;
+}
+
+.n-choice-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+}
+
+.n-choice-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.n-choice-label .n-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.n-choice-hint {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+/* Segmented control: buttons in a well; the chosen one is raised. Use aria-pressed,
+ * aria-checked (radios) or aria-selected (tabs). */
+
+.n-seg {
+  display: inline-flex;
+  width: fit-content;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunken);
+}
+
+.n-seg > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: var(--fw-strong);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.n-seg > button .n-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.n-seg > button:hover,
+.n-seg > button.is-hover {
+  color: var(--text);
+}
+
+.n-seg > button[aria-pressed='true'],
+.n-seg > button[aria-checked='true'],
+.n-seg > button[aria-selected='true'] {
+  background: var(--raised);
+  box-shadow: var(--shadow-1);
+  color: var(--text);
+}
+
+.n-seg-block {
+  display: flex;
+  width: auto;
+}
+
+.n-seg-block > button {
+  flex: 1;
+}
+
+/* Fields: label, control, hint or error */
+
+.n-field {
+  display: grid;
+  gap: 6px;
+}
+
+.n-label {
+  font-weight: var(--fw-strong);
+}
+
+.n-hint {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.n-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--fw-strong);
+}
+
+.n-error .n-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.n-input,
+.n-select {
+  display: block;
+  width: 100%;
+  height: var(--control-lg);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+textarea.n-input {
+  height: auto;
+  min-height: 88px;
+  padding: 10px var(--space-3);
+  resize: vertical;
+}
+
+.n-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.n-input:hover:not(:disabled),
+.n-input.is-hover,
+.n-select:hover:not(:disabled),
+.n-select.is-hover {
+  border-color: var(--text);
+}
+
+.n-input:focus-visible,
+.n-input.is-focus,
+.n-select:focus-visible,
+.n-select.is-focus {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
+
+.n-input[aria-invalid='true'] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger);
+}
+
+.n-input:disabled,
+.n-select:disabled {
+  background: var(--sunken);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* An input with a leading icon: wrap both in .n-input-wrap */
+.n-input-wrap {
+  position: relative;
+}
+
+.n-input-wrap > .n-icon {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.n-input-wrap > .n-input {
+  padding-left: 40px;
+}
+
+/* Select: a native <select>, the chevron drawn by its wrapper */
+.n-select-wrap {
+  position: relative;
+}
+
+.n-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 40px;
+  cursor: pointer;
+}
+
+.n-select-wrap::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  width: 20px;
+  height: 20px;
+  background: var(--muted);
+  pointer-events: none;
+  -webkit-mask: url(../../icons/chevron-down.svg) center / contain no-repeat;
+  mask: url(../../icons/chevron-down.svg) center / contain no-repeat;
+}
+
+/* Checkbox: <input type="checkbox" class="n-check"> */
+
+.n-check {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid var(--outline);
+  border-radius: 5px;
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.n-check::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  background: var(--on-accent);
+  transform: scale(0);
+  transition: transform var(--dur-fast) var(--ease-out);
+  -webkit-mask: url(../../icons/check.svg) center / contain no-repeat;
+  mask: url(../../icons/check.svg) center / contain no-repeat;
+}
+
+.n-check:hover:not(:disabled),
+.n-check.is-hover {
+  border-color: var(--text);
+}
+
+.n-check:checked,
+.n-check:indeterminate {
+  border-color: var(--accent-edge);
+  background: var(--accent);
+}
+
+.n-check:checked::before {
+  transform: scale(1);
+}
+
+.n-check:indeterminate::before {
+  transform: scale(1);
+  -webkit-mask: none;
+  mask: none;
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.n-check:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Card ------------------------------------------------------------------------------------- */
+
+.n-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.n-card-pad {
+  padding: var(--space-4);
+}
+
+.n-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.n-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+/* A card that is one big link or button */
+.n-card-action {
+  display: block;
+  width: 100%;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.n-card-action:hover,
+.n-card-action.is-hover {
+  border-color: var(--outline);
+  box-shadow: var(--shadow-2);
+}
+
+/* List row: lead (icon), text (title + meta), trail (value or action) --------------------- */
+
+.n-list {
+  display: grid;
+  list-style: none;
+}
+
+.n-list > li + li > .n-row {
+  border-top: 1px solid var(--line);
+}
+
+.n-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 48px;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+
+.n-row-lead {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.n-row-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.n-row-title {
+  overflow: hidden;
+  font-weight: var(--fw-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.n-row-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.n-row-trail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  color: var(--muted);
+}
+
+a.n-row,
+button.n-row {
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+a.n-row:hover,
+button.n-row:hover,
+.n-row.is-hover {
+  background: var(--hover);
+}
+
+.n-row[aria-current='true'],
+.n-row[aria-selected='true'] {
+  background: var(--accent-tint-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* Notice: an inline message in the page flow */
+
+.n-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.n-notice > .n-icon {
+  margin-top: 0;
+}
+
+.n-notice-info {
+  border-color: var(--accent-edge);
+  background: var(--accent-tint);
+}
+
+.n-notice-info > .n-icon {
+  color: var(--accent-text);
+}
+
+/* Success: --text 15.1:1 light, 13.1:1 dark on --success-bg; icon and border --success 4.7:1 / 8.2:1 */
+.n-notice-success {
+  border-color: var(--success);
+  background: var(--success-bg);
+}
+
+.n-notice-success > .n-icon {
+  color: var(--success);
+}
+
+.n-notice-warn {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.n-notice-warn > .n-icon {
+  color: var(--warn);
+}
+
+.n-notice-danger {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.n-notice-danger > .n-icon {
+  color: var(--danger);
+}
+
+/* Toast: dark ink in both modes, bottom center, one at a time --------------------------------- */
+
+.n-toast-region {
+  position: fixed;
+  right: 0;
+  bottom: var(--space-6);
+  left: 0;
+  z-index: var(--z-toast);
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+}
+
+.n-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  max-width: min(480px, calc(100vw - 32px));
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--ink);
+  box-shadow: var(--shadow-3);
+  color: var(--on-ink);
+  pointer-events: auto;
+  animation: n-rise var(--dur-slow) var(--ease-out);
+}
+
+.n-toast > .n-icon {
+  color: var(--accent);
+}
+
+.n-toast-danger > .n-icon {
+  color: #ff8a84;
+}
+
+.n-toast .n-btn-link {
+  color: var(--accent);
+}
+
+.n-toast .n-iconbtn {
+  color: var(--on-ink);
+}
+
+.n-toast .n-iconbtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--on-ink);
+}
+
+@keyframes n-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Tooltip: ink, 12 px, 6 px corners, a small arrow ------------------------------------------- */
+
+.n-tooltip {
+  position: relative;
+  display: inline-block;
+  max-width: 240px;
+  padding: 6px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  box-shadow: var(--shadow-2);
+  color: var(--on-ink);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  z-index: var(--z-tooltip);
+}
+
+.n-tooltip::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  border: 5px solid transparent;
+  border-top-color: var(--ink);
+  transform: translateX(-50%);
+}
+
+.n-tooltip .n-kbd {
+  height: 18px;
+  min-width: 18px;
+  margin-left: 6px;
+  padding: 0 4px;
+  border-color: rgba(255, 255, 255, 0.35);
+  background: transparent;
+  color: var(--on-ink);
+  font-size: 11px;
+}
+
+/* Badge and pill -------------------------------------------------------------------------- */
+
+.n-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-strong);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.n-badge .n-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.n-badge-accent {
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+
+.n-badge-success {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.n-badge-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.n-badge-danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.n-pill {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.n-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* Progress: <progress class="n-progress">, or .n-progress-indeterminate on a div -------- */
+
+.n-progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.n-progress::-webkit-progress-bar {
+  background: var(--sunken);
+  border-radius: var(--radius-pill);
+}
+
+.n-progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+  transition: width var(--dur-slow) var(--ease-move);
+}
+
+.n-progress::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+}
+
+.n-progress-indeterminate {
+  position: relative;
+}
+
+.n-progress-indeterminate::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: n-slide 1.4s var(--ease-move) infinite;
+}
+
+@keyframes n-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+
+.n-progress-label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+/* Empty state ------------------------------------------------------------------------------- */
+
+.n-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-10) var(--space-6);
+  text-align: center;
+}
+
+.n-empty-art {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: var(--space-2);
+  border: 1px dashed var(--outline);
+  border-radius: var(--radius-xl);
+  color: var(--accent-text);
+}
+
+.n-empty-art .n-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.n-empty-body {
+  max-width: 36ch;
+  color: var(--muted);
+}
+
+.n-empty .n-btn {
+  margin-top: var(--space-2);
+}
+
+/* Dialog and sheet: style a native <dialog>. The sheet rises from the bottom of a popup. -- */
+
+.n-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  color: var(--text);
+}
+
+.n-dialog::backdrop {
+  background: var(--scrim);
+}
+
+.n-dialog[open] {
+  animation: n-pop var(--dur-slow) var(--ease-out);
+}
+
+.n-dialog-body {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-6) var(--space-4);
+}
+
+.n-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-6) var(--space-6);
+}
+
+@keyframes n-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+/* Sheet: a 400 px panel on the right of a wide window, a bottom sheet in a narrow one. The
+   title is always visible; the body scrolls when the window is short. */
+
+.n-sheet {
+  width: 100%;
+  max-width: none;
+  max-height: calc(100dvh - var(--space-8));
+  margin: auto 0 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  color: var(--text);
+}
+
+.n-sheet[open] {
+  display: flex;
+  flex-direction: column;
+  animation: n-rise var(--dur-slow) var(--ease-out);
+}
+
+.n-sheet::backdrop {
+  background: var(--scrim);
+}
+
+.n-sheet-grip {
+  flex: none;
+  width: 36px;
+  height: 4px;
+  margin: var(--space-2) auto 0;
+  border-radius: var(--radius-pill);
+  background: var(--outline);
+}
+
+.n-sheet-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-5);
+}
+
+.n-sheet-title {
+  margin: 0;
+  font-size: var(--fs-subtitle);
+  line-height: var(--lh-subtitle);
+  font-weight: 600;
+}
+
+.n-sheet-body {
+  min-height: 0;
+  flex: 1;
+  padding: var(--space-2) var(--space-5) var(--space-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (min-width: 720px) {
+  .n-sheet {
+    width: 400px;
+    height: 100dvh;
+    max-height: none;
+    margin: 0 0 0 auto;
+    border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+  }
+
+  .n-sheet[open] {
+    animation-name: n-slide-in;
+  }
+
+  .n-sheet-grip {
+    display: none;
+  }
+
+  .n-sheet-head {
+    padding-top: var(--space-4);
+  }
+}
+
+@keyframes n-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+/* Tabs: underline tabs for page sections. role="tablist" > role="tab" ------------------------ */
+
+.n-tabs {
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.n-tabs > [role='tab'] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-lg);
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: var(--fw-strong);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.n-tabs > [role='tab']:hover,
+.n-tabs > [role='tab'].is-hover {
+  color: var(--text);
+}
+
+.n-tabs > [role='tab'][aria-selected='true'] {
+  color: var(--text);
+}
+
+.n-tabs > [role='tab']::after {
+  content: '';
+  position: absolute;
+  right: var(--space-2);
+  bottom: -1px;
+  left: var(--space-2);
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: transparent;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.n-tabs > [role='tab'][aria-selected='true']::after {
+  background: var(--accent-text);
+}
+
+.n-tabs .n-pill {
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+/* Skeleton: a calm shimmer while something loads ------------------------------------------- */
+
+.n-skeleton {
+  display: block;
+  height: 12px;
+  border-radius: var(--radius-xs);
+  background: linear-gradient(90deg, var(--skeleton) 0 40%, var(--hover) 50%, var(--skeleton) 60% 100%)
+    0 0 / 300% 100%;
+  animation: n-shimmer 1.6s linear infinite;
+}
+
+.n-skeleton-line {
+  height: 12px;
+}
+
+.n-skeleton-title {
+  height: 20px;
+  width: 50%;
+}
+
+.n-skeleton-block {
+  height: 96px;
+  border-radius: var(--radius);
+}
+
+.n-skeleton-round {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+@keyframes n-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+/* Reduced motion: no loops, no slides ------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .n-progress-indeterminate::before {
+    width: 100%;
+    opacity: 0.5;
+  }
+}
+
+/* Forced colors (a high contrast theme) ------------------------------------------------------ */
+
+@media (forced-colors: active) {
+  :focus-visible,
+  .is-focus {
+    outline-color: Highlight;
+  }
+
+  .n-btn,
+  .n-iconbtn,
+  .n-seg > button,
+  .n-tabs > [role='tab'] {
+    border: 1px solid ButtonText;
+  }
+
+  .n-btn-primary,
+  .n-btn-danger {
+    border-color: ButtonText;
+  }
+
+  .n-iconbtn[aria-pressed='true'],
+  .n-seg > button[aria-pressed='true'],
+  .n-seg > button[aria-checked='true'],
+  .n-seg > button[aria-selected='true'],
+  .n-tabs > [role='tab'][aria-selected='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .n-switch,
+  .n-check {
+    forced-color-adjust: none;
+    border-color: ButtonText;
+    background: Canvas;
+  }
+
+  .n-switch::before {
+    background: ButtonText;
+    box-shadow: none;
+  }
+
+  .n-switch:checked,
+  .n-check:checked,
+  .n-check:indeterminate {
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .n-switch:checked::before,
+  .n-check::before {
+    background: HighlightText;
+  }
+
+  .n-switch:checked::before {
+    box-shadow: none;
+  }
+
+  .n-switch:disabled {
+    border-color: GrayText;
+    background: Canvas;
+  }
+
+  .n-switch:disabled::before {
+    background: GrayText;
+  }
+
+  .n-progress::-webkit-progress-value,
+  .n-progress-indeterminate::before {
+    background: Highlight;
+  }
+
+  .n-toast,
+  .n-tooltip,
+  .n-dialog,
+  .n-sheet,
+  .n-card {
+    border: 1px solid CanvasText;
+  }
+
+  .n-row[aria-current='true'],
+  .n-row[aria-selected='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

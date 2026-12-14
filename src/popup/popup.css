@@ -1,0 +1,616 @@
+/* The popup (docs/product/screens.md section 1). 360 px wide, as tall as its content up to 560 px.
+ * Tokens and design-system classes only. */
+
+html {
+  background: var(--bg);
+}
+
+.pop-page {
+  width: var(--popup-width);
+  max-height: 560px;
+  overflow: hidden;
+}
+
+.pop {
+  display: flex;
+  flex-direction: column;
+  max-height: 560px;
+  background: var(--bg);
+}
+
+/* Header ------------------------------------------------------------------------------------ */
+
+.pop-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: 48px;
+  padding: 0 var(--space-2) 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.pop-bar .n-appname {
+  font-size: var(--fs-body-lg);
+  letter-spacing: -0.01em;
+}
+
+.pop-bar .n-iconbtn {
+  width: 32px;
+  height: 32px;
+}
+
+/* Body -------------------------------------------------------------------------------------- */
+
+.pop-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Only this part scrolls, so Record stays in view with two notices above */
+.pop-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+  overflow-y: auto;
+}
+
+.pop-stack {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.pop-stack:empty {
+  display: none;
+}
+
+.pop-rec .pop-stack {
+  gap: var(--space-2);
+}
+
+/* Notices */
+.pop-notice {
+  padding: var(--space-3);
+  gap: var(--space-3);
+}
+
+.pop-notice-body {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pop-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Source picker: three equal parts that fit "Screen or window" */
+.pop-source {
+  width: 100%;
+}
+
+.pop-source > button {
+  flex: 1 1 auto;
+  gap: 4px;
+  padding: 0 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.pop-source > button[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Preview ----------------------------------------------------------------------------------- */
+
+.pop-preview {
+  position: relative;
+  height: 120px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--sunken);
+  overflow: hidden;
+}
+
+.pop-preview[data-mode='screen'] {
+  height: 104px;
+}
+
+.pop-preview[data-mode='camera'] {
+  height: 148px;
+}
+
+.pop-shot {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+}
+
+.pop-skeleton {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.pop-art {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--muted);
+}
+
+.pop-art .n-icon {
+  width: 48px;
+  height: 48px;
+}
+
+/* The camera circle, bottom left, as the bubble will sit in the video */
+.pop-cam {
+  position: absolute;
+  bottom: var(--space-3);
+  left: var(--space-3);
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #2a2c30;
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 0 3px rgba(18, 19, 21, 0.4),
+    var(--shadow-2);
+  color: #ecedef;
+  overflow: hidden;
+}
+
+.pop-cam > .n-icon {
+  grid-area: 1 / 1;
+}
+
+.pop-cam-video,
+.pop-live {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.pop-cam-video,
+.pop-live {
+  display: none;
+}
+
+[data-live] > .pop-cam-video,
+[data-live] > .pop-live {
+  display: block;
+}
+
+[data-live] > .pop-cam-video ~ .n-icon,
+[data-live] > .pop-live ~ .pop-live-fallback {
+  display: none;
+}
+
+.pop-live-fallback {
+  position: absolute;
+  inset: 0;
+}
+
+/* The tab's title, a chip on the top left of the preview */
+.pop-chip {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - var(--space-4));
+  height: 24px;
+  padding: 0 var(--space-2) 0 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(18, 19, 21, 0.78);
+  color: #ffffff;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-strong);
+  line-height: 24px;
+}
+
+.pop-chip > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pop-chip .n-icon {
+  width: 14px;
+  height: 14px;
+  opacity: 0.85;
+}
+
+.pop-art-screen {
+  align-content: center;
+  gap: 4px;
+  padding: 0 var(--space-6);
+  text-align: center;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.pop-art-screen .n-icon {
+  width: 32px;
+  height: 32px;
+  margin: 0 auto 4px;
+}
+
+/* Devices and Capture steps: one card, rows divided by a hairline -------------------------- */
+
+.pop-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.pop-card > * + * {
+  border-top: 1px solid var(--line);
+}
+
+.pop-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-2) var(--space-3);
+}
+
+.pop-row-top {
+  align-items: flex-start;
+}
+
+.pop-lead.is-on {
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+
+.pop-row .n-switch {
+  margin-left: auto;
+}
+
+.pop-select-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin-left: calc(var(--space-2) * -1); /* the name lines up with "Capture steps" */
+}
+
+.pop-select-wrap::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  width: 16px;
+  height: 16px;
+  background: var(--muted);
+  pointer-events: none;
+  transform: translateY(-50%);
+  -webkit-mask: url(../../icons/chevron-down.svg) center / contain no-repeat;
+  mask: url(../../icons/chevron-down.svg) center / contain no-repeat;
+}
+
+.pop-select {
+  display: block;
+  width: 100%;
+  height: 32px;
+  padding: 0 28px 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  text-overflow: ellipsis;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.pop-select:hover {
+  background: var(--hover);
+}
+
+.pop-select option {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.pop-off {
+  flex: 1;
+  color: var(--muted);
+}
+
+.pop-row-hint {
+  padding: var(--space-2) var(--space-3);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.pop-mid {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pop-meter {
+  display: grid;
+  align-items: center;
+  min-height: 12px;
+}
+
+.pop-silence {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warn);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-strong);
+  line-height: var(--lh-caption);
+}
+
+.pop-steps-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 6px;
+}
+
+.pop-steps-text label {
+  cursor: pointer;
+}
+
+.pop-steps-text .n-hint {
+  font-weight: var(--fw-regular);
+}
+
+.pop-row-top .n-switch {
+  margin-top: 4px;
+}
+
+.pop-sites {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.pop-sites .n-btn-link {
+  font-size: var(--fs-caption);
+}
+
+/* Record ------------------------------------------------------------------------------------ */
+
+.pop-actions {
+  position: relative;
+  display: grid;
+  flex: none;
+  justify-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-4) var(--space-3);
+}
+
+.pop-actions::before {
+  content: '';
+  position: absolute;
+  top: calc(var(--space-3) * -1);
+  right: 0;
+  left: 0;
+  height: var(--space-3);
+  background: linear-gradient(transparent, var(--bg));
+  pointer-events: none;
+}
+
+.pop-actions > .n-btn-block {
+  justify-content: flex-start;
+}
+
+.pop-actions .n-btn-block .n-keys {
+  margin-right: 2px;
+}
+
+.pop-steps-only {
+  min-width: 0;
+}
+
+/* Footer ------------------------------------------------------------------------------------ */
+
+.pop-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.pop-foot-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pop-foot .n-strong {
+  color: var(--text);
+}
+
+.pop-foot .n-btn-link {
+  margin-left: auto;
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+
+/* The one-time ask --------------------------------------------------------------------------- */
+
+.pop-ask {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+
+.pop-ask .n-subtitle {
+  text-wrap: balance;
+}
+
+.pop-ask-body {
+  color: var(--muted);
+  font-size: var(--fs-body);
+}
+
+.pop-ask .n-btn-block {
+  margin-top: var(--space-1);
+}
+
+/* Recording in progress ----------------------------------------------------------------------- */
+
+.pop-rec {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.pop-rec-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding-top: var(--space-1);
+}
+
+.pop-dot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: var(--rec-tint);
+  color: var(--rec-text);
+}
+
+.pop-dot:empty::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--rec);
+  animation: n-breathe-pop 1.6s var(--ease-move) infinite;
+}
+
+@keyframes n-breathe-pop {
+  50% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+  0% {
+    box-shadow: 0 0 0 0 var(--rec-tint);
+  }
+}
+
+.pop-dot.is-paused {
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.pop-dot.is-steps {
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+
+.pop-rec-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pop-rec-title {
+  font-size: var(--fs-subtitle);
+  font-weight: var(--fw-strong);
+  line-height: var(--lh-subtitle);
+  letter-spacing: -0.01em;
+}
+
+.pop-rec-where {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pop-rec-steps {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pop-timer[data-paused] {
+  color: var(--muted);
+}
+
+.pop-timer {
+  font: var(--fw-strong) 28px / 36px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pop-rec-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: var(--space-2);
+}
+
+.pop-rec-buttons > .n-btn {
+  justify-content: center;
+}
+
+.pop-rec-buttons > .n-btn[hidden] + .n-btn {
+  grid-column: 1 / -1;
+}
+
+.pop-offline {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.pop-offline .n-icon {
+  margin-top: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pop-dot:empty::before {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .pop-cam,
+  .pop-preview,
+  .pop-card {
+    border: 1px solid CanvasText;
+  }
+}
