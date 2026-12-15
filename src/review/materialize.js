@@ -5,7 +5,9 @@
  *
  * How: Mediabunny reads the original (MP4 or WebM from MediaRecorder), decodes it with WebCodecs,
  * drops the frames and audio inside cuts, moves the rest earlier by the removed time, and encodes
- * again with the same codecs at the source bitrate. Audio samples that straddle a cut are split at
+ * again with the same video codec at the source bitrate. H.264 goes into MP4 (also when it was
+ * recorded in WebM), with AAC audio when this browser can encode it (Safari plays it; Opus in MP4
+ * is the fallback), like the tidy pass (src/offscreen/prepare.js); VP8 and VP9 stay in WebM. Audio samples that straddle a cut are split at
  * the exact audio frame, so sound stays in sync after every cut.
  *
  * Why decode and encode instead of copying packets: a copy can only start at a key frame, and
@@ -33,6 +35,9 @@ import {
   getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
 } from '../../vendor/mediabunny.js';
+import { aacQualityFor } from '../lib/aac.js';
+import { finalContainerFor } from '../lib/containers.js';
+import { AUDIO_BPS } from '../shared/constants.js';
 import { makeTimeMap, placeAudio, placeFrame } from './materialize-plan.js';
 
 /** @typedef {{ startMs: number, endMs: number }} Range */
@@ -43,7 +48,7 @@ import { makeTimeMap, placeAudio, placeFrame } from './materialize-plan.js';
 /**
  * @typedef {Object} RenderResult
  * @property {Blob|null} blob The file, or null when it was written to `writable`.
- * @property {string} mimeType `video/mp4` or `video/webm` (same container as the original).
+ * @property {'video/mp4'|'video/webm'} mimeType The container: MP4 for H.264 (`finalContainerFor`).
  * @property {number} durationMs Edited duration (sum of the kept ranges).
  */
 
@@ -66,8 +71,12 @@ export async function renderEdited(original, kept, options = {}) {
   const map = makeTimeMap(kept);
   const input = new Input({ source: new BlobSource(original), formats: ALL_FORMATS });
   try {
-    const isMp4 = (await input.getMimeType()).includes('mp4');
-    const mimeType = isMp4 ? 'video/mp4' : 'video/webm';
+    const videoTrack = await input.getPrimaryVideoTrack();
+    const audioTrack = await input.getPrimaryAudioTrack();
+    if (!videoTrack) throw new Error('The original has no video track.');
+    const original = (await input.getMimeType()).includes('mp4') ? 'video/mp4' : 'video/webm';
+    const mimeType = finalContainerFor(original, videoTrack.codec);
+    const isMp4 = mimeType === 'video/mp4';
     const target = writable ? new StreamTarget(writable, { chunked: true }) : new BufferTarget();
     const format = isMp4
       // With `writable` the index goes at the end: 'reserve' needs packet counts known in
@@ -75,10 +84,6 @@ export async function renderEdited(original, kept, options = {}) {
       ? new Mp4OutputFormat({ fastStart: writable ? false : 'in-memory' })
       : new WebMOutputFormat();
     const output = new Output({ format, target });
-
-    const videoTrack = await input.getPrimaryVideoTrack();
-    const audioTrack = await input.getPrimaryAudioTrack();
-    if (!videoTrack) throw new Error('The original has no video track.');
 
     const videoCodec = await getFirstEncodableVideoCodec(
       unique([videoTrack.codec, ...format.getSupportedVideoCodecs()]),
@@ -90,12 +95,21 @@ export async function renderEdited(original, kept, options = {}) {
     // is fractional for most real recordings ("Couldn't prepare the video").
     const videoBps = Math.round(clamp(stats.averageBitrate || 2_500_000, MIN_VIDEO_BPS, MAX_VIDEO_BPS));
 
-    const audioCodec = audioTrack
-      ? await getFirstEncodableAudioCodec(
-          unique([audioTrack.codec, ...format.getSupportedAudioCodecs()]),
-          { numberOfChannels: audioTrack.numberOfChannels, sampleRate: audioTrack.sampleRate },
-        )
-      : null;
+    // AAC for MP4 at the first bitrate this browser encodes (64 kbps, else 96: Chrome on Windows
+    // refuses 64); with neither, the usual order below ends in Opus.
+    const aacQuality = audioTrack && isMp4 ? await aacQualityFor(audioTrack) : null;
+    let audioQuality = new Quality({ bitrate: AUDIO_BPS });
+    /** @type {import('../../vendor/mediabunny.js').AudioCodec|null} */
+    let audioCodec = null;
+    if (audioTrack && aacQuality) {
+      audioQuality = aacQuality;
+      audioCodec = 'aac';
+    } else if (audioTrack) {
+      audioCodec = await getFirstEncodableAudioCodec(
+        unique([audioTrack.codec, ...format.getSupportedAudioCodecs()]),
+        { numberOfChannels: audioTrack.numberOfChannels, sampleRate: audioTrack.sampleRate, quality: audioQuality },
+      );
+    }
 
     const conversion = await Conversion.init({
       input,
@@ -115,7 +129,7 @@ export async function renderEdited(original, kept, options = {}) {
         audioTrack && audioCodec
           ? {
               codec: audioCodec,
-              quality: new Quality({ bitrate: 128_000 }),
+              quality: audioQuality,
               forceTranscode: true,
               process: (sample) => moveAudio(map, sample),
             }

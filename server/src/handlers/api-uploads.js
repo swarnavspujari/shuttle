@@ -229,8 +229,8 @@ export async function complete(rc) {
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE videos SET media_key = ?, media_type = ?, media_bytes = ?, duration_ms = ?, width = ?, height = ?,
-         media_hidden = 0, updated_at = ? WHERE id = ?`,
-    ).bind(u.r2_key, u.mime_type, obj.size, d, body.width, body.height, now, v.id),
+         media_hidden = 0, media_final = ?, updated_at = ? WHERE id = ?`,
+    ).bind(u.r2_key, u.mime_type, obj.size, d, body.width, body.height, body.final === false ? 0 : 1, now, v.id),
     env.DB.prepare("UPDATE uploads SET state = 'complete' WHERE id = ?").bind(u.id),
     env.DB.prepare('DELETE FROM upload_parts WHERE upload_id = ?').bind(u.id),
   ]);

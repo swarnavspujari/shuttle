@@ -3,9 +3,14 @@
  * After Stop and after edits (sections 9.2 and 9.4), with the vendored mediabunny:
  *
  * - `tidy(videoId)`: MediaRecorder output may lack a duration and a seek index (always for WebM;
- *   for MP4 after a crash or a closed control window). It is remuxed without re-encoding to
- *   `final.*`, which plays and seeks everywhere. A truncated file is read up to its last complete
- *   fragment.
+ *   for MP4 after a crash or a closed control window). It is remuxed to `final.*`, which plays and
+ *   seeks everywhere: H.264 goes into MP4 (also when it was recorded in WebM), VP8 and VP9 stay in
+ *   WebM. The video is copied, never re-encoded. Opus audio going into MP4 becomes AAC when this
+ *   browser can encode AAC (Safari plays Opus in MP4 badly or not at all); otherwise it is copied.
+ *   A truncated file is read up to its last complete fragment. A file with nothing to show (empty,
+ *   or a video track with no packets) marks the video `failed`; a file that cannot be read stays
+ *   as it is and the pass reports E_PREPARE_FAILED (the original is kept). If the AAC transcode
+ *   throws, the pass is tried once more with the audio copied as it is.
  * - `render(videoId, signal)`: the edited video (trim, cuts), re-encoded by B5's
  *   `renderEdited()` (src/review/materialize.js) into `final.tmp`, then moved to `final.*`.
  * - `makePoster(videoId)`: `poster.webp`, 640 px wide, the picture 1.5 s in.
@@ -27,6 +32,9 @@ import {
   StreamTarget,
   WebMOutputFormat,
 } from '../../vendor/mediabunny.js';
+import { aacQualityFor } from '../lib/aac.js';
+import { judgeOriginal } from '../lib/original-probe.js';
+import { extensionOf, finalContainerFor, finalFileName } from '../lib/containers.js';
 import { hasChanges, keptRanges } from '../lib/edits.js';
 import { ERR, ShuttleError } from '../shared/protocol.js';
 import * as db from '../store/db.js';
@@ -37,6 +45,12 @@ import { downmix, gapSamples } from './segments.js';
 /** Files over this size are remuxed straight to disk (index at the end). */
 const IN_MEMORY_MAX = 1024 * 1024 * 1024;
 const POSTER_WIDTH = 640;
+/**
+ * A copy of the original's timeline that Chrome can seek in, for the review page. Chrome cannot
+ * seek in H.264 recorded in WebM (no index, "PIPELINE_ERROR_DECODE"), so when a render replaces
+ * the tidy output (`final.mp4`, the same timeline as the original), that file is kept as this one.
+ */
+export const PREVIEW_NAME = 'preview.mp4';
 const PEAKS_PER_SECOND = 100;
 
 /** @param {string} name @returns {'mp4'|'webm'} */
@@ -53,34 +67,102 @@ function prepareFailed(cause) {
 }
 
 /**
- * Remuxes `original.*` to `final.*` without re-encoding.
+ * Marks a video whose original has nothing to show (`failed`, never `ready`): the review page
+ * says so and offers Delete.
  * @param {string} videoId
- * @returns {Promise<boolean>} True when `final.*` was written.
+ * @param {number} bytes
+ * @returns {Promise<void>}
+ */
+async function markFailed(videoId, bytes) {
+  await db.updateVideo(videoId, (r) => ({ ...r, state: 'failed', bytes }));
+}
+
+/**
+ * The audio settings for the remux: Opus going into MP4 becomes AAC when this browser can encode
+ * it; anything else is copied.
+ * @param {import('../../vendor/mediabunny.js').InputAudioTrack|null} track
+ * @param {'video/mp4'|'video/webm'} container The output container.
+ * @returns {Promise<import('../../vendor/mediabunny.js').ConversionAudioOptions|undefined>}
+ */
+async function audioForRemux(track, container) {
+  if (!track || container !== 'video/mp4' || track.codec === 'aac') return undefined;
+  // The bitrate order (64, then 96 kbps for Chrome on Windows) is shared with the render.
+  const quality = await aacQualityFor(track);
+  return quality ? { codec: 'aac', quality } : undefined;
+}
+
+/**
+ * Remuxes `original.*` to `final.*`: the video is copied, never re-encoded (H.264 into MP4).
+ * @param {string} videoId
+ * @returns {Promise<boolean>} True when `final.*` was written. False when there is nothing to
+ *   remux; an empty or unreadable original marks the video `failed`.
  */
 export async function tidy(videoId) {
   const rec = await db.getVideo(videoId);
   if (!rec || rec.kind !== 'video') return false;
   const original = await opfs.getFile(videoId, 'original');
-  if (!original || original.size === 0) return false;
-  const ext = extOf(original.name);
+  if (!original) return false;
+  if (original.size === 0) {
+    await markFailed(videoId, 0);
+    return false;
+  }
   const input = new Input({ source: new BlobSource(original), formats: ALL_FORMATS });
   try {
-    const inMemory = original.size <= IN_MEMORY_MAX;
-    const writable = inMemory ? null : await opfs.openWritable(videoId, 'final.tmp');
-    const target = writable ? new StreamTarget(writable, { chunked: true }) : new BufferTarget();
-    const format = ext === 'mp4' ? new Mp4OutputFormat({ fastStart: inMemory ? 'in-memory' : false }) : new WebMOutputFormat();
-    const output = new Output({ format, target });
-    const conversion = await Conversion.init({ input, output, tracks: 'primary', showWarnings: false });
-    if (!conversion.isValid) throw new Error('nothing to remux');
-    await conversion.execute();
-    if (target instanceof BufferTarget) {
-      if (!target.buffer) throw new Error('empty output');
-      await opfs.writeFile(videoId, 'final.tmp', new Blob([target.buffer], { type: `video/${ext}` }));
+    // `failed` only when the file is empty or its video definitely has no packets. A read or
+    // parse error is a failed preparation instead: the original stays sendable and saveable.
+    const probe = await judgeOriginal({
+      size: original.size,
+      getTrack: () => input.getPrimaryVideoTrack(),
+      getDurationS: (track) => track.computeDurationOrNull(),
+    });
+    if (probe.verdict === 'empty') {
+      await markFailed(videoId, original.size);
+      return false;
     }
+    const videoTrack = probe.track;
+    const container = finalContainerFor(extOf(original.name) === 'mp4' ? 'video/mp4' : 'video/webm', videoTrack.codec);
+    const ext = extensionOf(container);
+    const inMemory = original.size <= IN_MEMORY_MAX;
+    const audioTrack = await input.getPrimaryAudioTrack().catch(() => null);
+    const audio = await audioForRemux(audioTrack, container);
+
+    /** @param {boolean} transcodeAudio False: the audio is copied as it is. */
+    const remux = async (transcodeAudio) => {
+      const writable = inMemory ? null : await opfs.openWritable(videoId, 'final.tmp');
+      try {
+        const target = writable ? new StreamTarget(writable, { chunked: true }) : new BufferTarget();
+        const format = ext === 'mp4' ? new Mp4OutputFormat({ fastStart: inMemory ? 'in-memory' : false }) : new WebMOutputFormat();
+        const output = new Output({ format, target });
+        const conversion = await Conversion.init({
+          input, output, tracks: 'primary', showWarnings: false, ...(transcodeAudio && audio ? { audio } : {}),
+        });
+        if (!conversion.isValid) throw new Error('nothing to remux');
+        await conversion.execute();
+        if (target instanceof BufferTarget) {
+          if (!target.buffer) throw new Error('empty output');
+          await opfs.writeFile(videoId, 'final.tmp', new Blob([target.buffer], { type: container }));
+        }
+      } catch (error) {
+        await writable?.abort().catch(() => undefined);
+        throw error;
+      }
+    };
+    try {
+      await remux(true);
+    } catch (error) {
+      // The AAC transcode can fail where a plain copy works (an encoder that gives up midway):
+      // try once more with the audio copied as it is, before giving up.
+      if (!audio) throw error;
+      await opfs.deleteFile(videoId, 'final.tmp').catch(() => undefined);
+      await remux(false);
+    }
+    // A final file in the other container (from before an update) would be left behind.
+    await opfs.deleteFile(videoId, `final.${ext === 'mp4' ? 'webm' : 'mp4'}`).catch(() => undefined);
     await opfs.moveFile(videoId, 'final.tmp', `final.${ext}`);
     const durationS = await input.computeDuration().catch(() => 0);
     await db.updateVideo(videoId, (r) => ({
       ...r,
+      finalMimeType: container,
       finalEditsVersion: hasChanges(r.edits) ? r.finalEditsVersion : 0,
       // A recording cut short only knows its length to the second; the file knows better.
       durationMs: durationS > 0 && r.state === 'recovered' ? Math.round(durationS * 1000) : r.durationMs,
@@ -92,6 +174,24 @@ export async function tidy(videoId) {
   } finally {
     input.dispose();
   }
+}
+
+/**
+ * Before a render replaces `final.*`: when the original is H.264 in WebM and `final.mp4` is its
+ * tidy output, that file becomes `preview.mp4` (moved, not copied), so the review page keeps a
+ * copy it can seek in. Kept until the video is deleted.
+ * @param {string} videoId
+ * @returns {Promise<void>}
+ */
+async function keepPreview(videoId) {
+  const rec = await db.getVideo(videoId);
+  // -1: the tidy pass wrote `final.mp4` after the first edit was saved (it keeps the version).
+  if (!rec || rec.finalEditsVersion > 0 || rec.finalMimeType !== 'video/mp4') return;
+  const original = await opfs.getFile(videoId, 'original');
+  if (!original || extOf(original.name) !== 'webm') return;
+  if (await opfs.getFile(videoId, PREVIEW_NAME)) return;
+  if (!(await opfs.getFile(videoId, 'final.mp4'))) return;
+  await opfs.moveFile(videoId, 'final.mp4', PREVIEW_NAME);
 }
 
 /**
@@ -111,7 +211,8 @@ export async function render(videoId, signal) {
   }
   const original = await opfs.getFile(videoId, 'original');
   if (!original) throw new ShuttleError(ERR.E_NOT_FOUND, 'The original file is missing.');
-  const ext = extOf(original.name);
+  /** @type {'video/mp4'|'video/webm'} */
+  let container;
   try {
     const kept = keptRanges(rec.edits, rec.durationMs);
     if (original.size <= IN_MEMORY_MAX) {
@@ -119,19 +220,23 @@ export async function render(videoId, signal) {
       const result = await renderEdited(original, kept, { signal });
       signal.throwIfAborted();
       if (!result.blob) throw new Error('empty output');
+      container = result.mimeType;
       await opfs.writeFile(videoId, 'final.tmp', result.blob);
     } else {
       const writable = await opfs.openWritable(videoId, 'final.tmp');
-      await renderEdited(original, kept, { signal, writable });
+      container = (await renderEdited(original, kept, { signal, writable })).mimeType;
     }
     signal.throwIfAborted();
+    const ext = extensionOf(container);
+    await keepPreview(videoId);
+    await opfs.deleteFile(videoId, `final.${ext === 'mp4' ? 'webm' : 'mp4'}`).catch(() => undefined);
     await opfs.moveFile(videoId, 'final.tmp', `final.${ext}`);
   } catch (error) {
     await opfs.deleteFile(videoId, 'final.tmp').catch(() => undefined);
     if (signal.aborted) throw error;
     throw prepareFailed(error);
   }
-  await db.updateVideo(videoId, (r) => ({ ...r, finalEditsVersion: version }));
+  await db.updateVideo(videoId, (r) => ({ ...r, finalMimeType: container, finalEditsVersion: version }));
   return { version };
 }
 
@@ -143,9 +248,8 @@ export async function render(videoId, signal) {
 export async function currentFile(videoId) {
   const rec = await db.getVideo(videoId);
   if (!rec) return null;
-  const ext = rec.mimeType === 'video/mp4' ? 'mp4' : 'webm';
   if (rec.finalEditsVersion >= 0) {
-    const final = await opfs.getFile(videoId, `final.${ext}`);
+    const final = await opfs.getFile(videoId, finalFileName(rec));
     if (final) return final;
   }
   return opfs.getFile(videoId, 'original');

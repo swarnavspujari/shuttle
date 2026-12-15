@@ -29,18 +29,27 @@ export function extensionDir() {
 }
 
 /**
+ * Which browser to launch: SHUTTLE_CHROMIUM_PATH when it is set, else Playwright's Chromium. Every
+ * launch in e2e/ uses this, so one variable pins the browser of the whole run.
+ * @returns {{ executablePath: string } | { channel: string }}
+ */
+export function browserChoice() {
+  const executablePath = process.env['SHUTTLE_CHROMIUM_PATH'] || undefined;
+  return executablePath ? { executablePath } : { channel: 'chromium' };
+}
+
+/**
  * @param {{ extensionDir: string, extraArgs?: readonly string[] }} options
  * @returns {Promise<{ context: BrowserContext, profileDir: string }>}
  */
 export async function launchExtensionContext({ extensionDir: dir, extraArgs = [] }) {
   const profileDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shuttle-e2e-'));
-  const executablePath = process.env['SHUTTLE_CHROMIUM_PATH'] || undefined;
   // Lets chrome.tabCapture capture a tab without a click on the toolbar button (see
   // e2e/build-extension.mjs).
   const id = process.env[EXTENSION_ID_ENV];
   const allowlist = id ? [`--allowlisted-extension-id=${id}`] : [];
   const context = await chromium.launchPersistentContext(profileDir, {
-    ...(executablePath ? { executablePath } : { channel: 'chromium' }),
+    ...browserChoice(),
     headless: true,
     // Playwright mutes audio by default, and a muted tab gives silent tab capture. The recorder
     // specs need the sound of the tab (the fixture page plays a quiet tone).

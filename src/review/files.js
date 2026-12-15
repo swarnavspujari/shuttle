@@ -8,6 +8,7 @@
  * "Preparing your video…").
  */
 
+import { extensionOf, finalContainer } from '../lib/containers.js';
 import { serverLinkOrNull } from '../lib/urls.js';
 import { aiText, db, edits, names, opfs, patternMd, patterns, transcripts, ui } from './deps.js';
 
@@ -17,9 +18,14 @@ import { aiText, db, edits, names, opfs, patternMd, patterns, transcripts, ui } 
 
 const FOLDER = 'Shuttle';
 
-/** @param {VideoRecord} video @returns {'mp4'|'webm'} */
+/**
+ * The extension of the saved video: that of `final.*`, which can differ from the original's
+ * (H.264 recorded in WebM is tidied into MP4).
+ * @param {VideoRecord} video
+ * @returns {'mp4'|'webm'}
+ */
 export function videoExtension(video) {
-  return (video.mimeType ?? '').includes('webm') ? 'webm' : 'mp4';
+  return extensionOf(finalContainer(video));
 }
 
 /**

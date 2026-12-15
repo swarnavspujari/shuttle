@@ -116,7 +116,7 @@ test('tab recording: pause, resume, a service-worker restart, stop, file and liv
 
   const media = await inspectMedia(popup, videoId);
   console.log(
-    `tab recording: ${media.name}, ${rec?.mimeType}, ${media.size} bytes, ${media.width}x${media.height}, ` +
+    `tab recording: ${media.name}, ${rec?.mimeType}, ${media.codec}/${media.audioCodec}, ${media.size} bytes, ${media.width}x${media.height}, ` +
       `duration ${media.durationS.toFixed(2)} s (in header: ${media.headerDuration}), seek ok: ${media.seeked}, ` +
       `audio ${media.audioRmsDb.toFixed(1)} dBFS over ${media.audioDurationS.toFixed(2)} s`,
   );
@@ -142,12 +142,22 @@ test('tab recording: pause, resume, a service-worker restart, stop, file and liv
   expect(Math.abs((s0?.durationMs ?? 0) + (s1?.durationMs ?? 0) - (rec?.durationMs ?? 0))).toBeLessThan(400);
   // The tidy pass: a remuxed copy with the same length.
   await pollUntil(async () => (await videoRecord(popup, videoId))?.finalEditsVersion === 0, { timeoutMs: 20_000, message: 'tidy pass' });
+  // H.264 recorded in WebM is copied into MP4 (the video packet for packet), with AAC audio when
+  // this browser can encode it.
   const final = await inspectMedia(popup, videoId, { file: 'final.mp4' });
-  console.log(`tidy: final.mp4 ${final.size} bytes, ${final.durationS.toFixed(2)} s, seek ok: ${final.seeked}`);
+  console.log(
+    `tidy: final.mp4 ${final.size} bytes, ${final.codec}/${final.audioCodec}, ${final.durationS.toFixed(2)} s, ` +
+      `seek ok: ${final.seeked}, audio ${final.audioRmsDb.toFixed(1)} dBFS`,
+  );
+  expect(final.codec).toBe(media.codec);
   expect(Math.abs(final.durationS - media.durationS)).toBeLessThan(0.2);
   expect(final.seeked).toBe(true);
+  expect(final.audioRmsDb).toBeGreaterThan(-45);
+  expect((await videoRecord(popup, videoId))?.finalMimeType).toBe('video/mp4');
   const codecs = await popup.evaluate(() =>
-    ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/webm;codecs=vp9,opus'].map((t) => `${t}: ${MediaRecorder.isTypeSupported(t)}`),
+    ['video/webm;codecs=avc1.640028,opus', 'video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/webm;codecs=vp9,opus'].map(
+      (t) => `${t}: ${MediaRecorder.isTypeSupported(t)}`,
+    ),
   );
   console.log(`recorder types: ${codecs.join('; ')}`);
 });

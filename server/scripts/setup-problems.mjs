@@ -35,7 +35,7 @@ export function diagnoseWrangler(output) {
       steps: [
         'Open dash.cloudflare.com and sign in.',
         'In the left menu click Storage & databases, then R2 Object Storage.',
-        'Click the button that turns it on (it may say Purchase R2 Plan or Add R2 subscription) and pick the free plan. Cloudflare may ask for a card; you are not charged within the free 10 GB.',
+        'Click the button that turns it on (it may say Purchase R2 Plan or Add R2 subscription) and pick the free plan. Cloudflare may ask for a card; you are not charged while all your buckets together stay within the free 10 GB.',
         'Run npm run setup again.',
       ],
     };

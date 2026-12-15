@@ -7,6 +7,7 @@
 import { ERR, MSG, ShuttleError, TARGET } from '../shared/protocol.js';
 import { send } from '../shared/messaging.js';
 import { APP_VERSION, PART_SIZE } from '../shared/constants.js';
+import { containerOf, finalContainer, finalFileName } from '../lib/containers.js';
 import { editedDuration, hasChanges, hasCuts, keptRanges } from '../lib/edits.js';
 import { buildPattern, patternSteps, screenshotName, serializePattern } from '../lib/pattern.js';
 import { renderPatternMarkdown } from '../lib/pattern-md.js';
@@ -18,7 +19,6 @@ import * as opfs from '../store/opfs.js';
 import { createLiveUpload } from './live-upload.js';
 import { NoServerError } from './jobs.js';
 import { makePoster, makeWaveform, readMonoAudio, render, tidy } from './prepare.js';
-import { containerOf } from './media.js';
 import { createSegmenter } from './segments.js';
 import { getApi } from './server.js';
 
@@ -71,8 +71,8 @@ async function video(videoId) {
   return rec;
 }
 
-/** @param {VideoRecord} rec @returns {string} */
-const finalName = (rec) => `final.${rec.mimeType === 'video/mp4' ? 'mp4' : 'webm'}`;
+/** @param {VideoRecord} rec @returns {string} `final.mp4` or `final.webm` (src/lib/containers.js). */
+const finalName = finalFileName;
 
 /** @param {VideoRecord} rec @returns {string|null} */
 const linkOf = (rec) => (rec.remote && !rec.remote.revoked ? serverLinkOrNull(rec.remote.link, rec.remote.origin) : null);
@@ -223,7 +223,8 @@ async function hideStaleCopy(client, videoId) {
   if (hide?.uploadId) return;
   const stale = hasCuts(rec.edits) && remote.sentEditsVersion !== rec.editsVersion;
   if (!hide && !stale) return;
-  const upload = await client.startUpload(rec.id, { mimeType: containerOf(rec.mimeType), hidePrevious: true });
+  // Never completed: `send-final` replaces it with the final file, so it has the final's container.
+  const upload = await client.startUpload(rec.id, { mimeType: finalContainer(rec), hidePrevious: true });
   await db.updateVideo(rec.id, (r) => ({
     ...r,
     remote: r.remote ? { ...r.remote, hide: { uploadId: upload.uploadId, minVersion: hide?.minVersion ?? r.editsVersion } } : null,
@@ -253,7 +254,10 @@ async function createRemoteWith(job, sending, queue) {
     rec = await video(videoId);
   }
   checkCancelled(videoId);
-  const mimeType = containerOf(rec.mimeType);
+  // The file to send: the edited or tidied copy when there is one (its container can differ from
+  // the original's: H.264 recorded in WebM is sent as MP4), else the original.
+  const hasFinal = rec.kind === 'video' && rec.finalEditsVersion >= 0 && (await opfs.getFile(rec.id, finalName(rec))) !== null;
+  const mimeType = hasFinal ? finalContainer(rec) : containerOf(rec.mimeType);
   const reply = await client.createVideo({
     id: rec.id,
     title: rec.title,
@@ -287,24 +291,25 @@ async function createRemoteWith(job, sending, queue) {
     },
   }));
   if (upload) {
-    const fresh = await video(rec.id);
-    const hasFinal = fresh.finalEditsVersion >= 0 && (await opfs.getFile(rec.id, finalName(fresh))) !== null;
     await sendFile({
       client,
-      rec: fresh,
+      rec,
       uploadId: upload.uploadId,
       partSize: upload.partSize,
-      file: hasFinal ? finalName(fresh) : 'original',
+      file: hasFinal ? finalName(rec) : 'original',
       final: hasFinal,
-      durationMs: hasFinal ? editedDuration(fresh.edits, fresh.durationMs) : fresh.durationMs,
+      durationMs: hasFinal ? editedDuration(rec.edits, rec.durationMs) : rec.durationMs,
       sending,
     });
     checkCancelled(videoId);
     if (hasFinal) {
       await db.updateVideo(rec.id, (r) => ({
         ...r,
-        remote: r.remote ? { ...r.remote, finalUploadId: upload.uploadId, sentEditsVersion: r.finalEditsVersion } : null,
+        remote: r.remote ? { ...r.remote, finalUploadId: upload.uploadId, sentEditsVersion: rec.finalEditsVersion } : null,
       }));
+    } else if ((await video(rec.id)).finalEditsVersion >= 0) {
+      // The tidy or render pass finished while the original was sent: send its file too.
+      await queue().queue(rec.id, 'send-final');
     }
   }
   if (upload) await hideStaleCopy(client, rec.id);
@@ -399,7 +404,7 @@ export function createHandlers({ queue }) {
       if (hide && rec.finalEditsVersion < hide.minVersion) return;
       const file = await opfs.getFile(rec.id, finalName(rec));
       if (!file) return;
-      const upload = await client.startUpload(rec.id, { mimeType: containerOf(rec.mimeType), hidePrevious: hasCuts(rec.edits) || hide !== null });
+      const upload = await client.startUpload(rec.id, { mimeType: finalContainer(rec), hidePrevious: hasCuts(rec.edits) || hide !== null });
       // Starting this upload closed the hiding one; this one keeps the copy hidden until it completes.
       await db.updateVideo(rec.id, (r) => ({ ...r, remote: r.remote ? { ...r.remote, finalUploadId: upload.uploadId, hide: null } : null }));
       await sendFile({

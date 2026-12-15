@@ -20,28 +20,41 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { confirmsRotation, isSignedOut, parseArgs, rotationWarnings } from './setup-lib.mjs';
-import { runSetup, runUpdate } from './setup-flow.mjs';
+import { WRANGLER, confirmsRotation, isSignedOut, parseArgs, rotationWarnings, wranglerCommand } from './setup-lib.mjs';
+import { pickAccount, runSetup, runUpdate } from './setup-flow.mjs';
 import { diagnoseWrangler, formatProblem } from './setup-problems.mjs';
 
 const SERVER = fileURLToPath(new URL('..', import.meta.url));
 const TEMPLATE = join(SERVER, 'wrangler.toml');
 const LOCAL = join(SERVER, 'wrangler.local.toml');
 const rand = (/** @type {number} */ n) => new Uint8Array(randomBytes(n));
+const WRANGLER_BIN = join(SERVER, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
+/** The account every wrangler command uses (CLOUDFLARE_ACCOUNT_ID), once it is known. */
+let accountId = /** @type {string|null} */ (null);
 
 /**
- * Runs wrangler through npx. Output is captured (and shown unless quiet); `input` goes to stdin.
+ * Runs wrangler: the copy in server/node_modules under this Node, else npx (see wranglerCommand). Output is captured (and shown unless quiet); `input` goes to stdin.
  * @param {string[]} args
  * @param {{ input?: string, quiet?: boolean, interactive?: boolean, allowFail?: boolean }} [o]
  * @returns {Promise<{ code: number, out: string }>}
  */
 function wrangler(args, o = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn('npx', ['wrangler', ...args], {
-      cwd: SERVER,
-      shell: process.platform === 'win32',
-      stdio: o.interactive ? 'inherit' : ['pipe', 'pipe', 'pipe'],
+    const how = wranglerCommand({
+      platform: process.platform,
+      nodePath: process.execPath,
+      wranglerBin: existsSync(WRANGLER_BIN) ? WRANGLER_BIN : null,
+      args,
     });
+    /** @type {import('node:child_process').SpawnOptions} */
+    const options = {
+      cwd: SERVER,
+      shell: how.shell,
+      env: accountId ? { ...process.env, CLOUDFLARE_ACCOUNT_ID: accountId } : process.env,
+      stdio: o.interactive ? 'inherit' : ['pipe', 'pipe', 'pipe'],
+    };
+    // With shell: true the command is one string and no argument list (Node's DEP0190).
+    const child = how.args.length ? spawn(how.command, how.args, options) : spawn(how.command, options);
     let out = '';
     if (!o.interactive) {
       /** @param {Buffer} d */
@@ -66,15 +79,36 @@ function wrangler(args, o = {}) {
   });
 }
 
+/**
+ * Signs in when needed, then says which Cloudflare account will be used (and asks when there are
+ * several). Runs before anything is made or changed.
+ */
 async function signIn() {
-  const who = await wrangler(['whoami'], { quiet: true, allowFail: true });
-  if (who.code !== 0 || isSignedOut(who.out)) {
+  let who = await wrangler(WRANGLER.whoami, { quiet: true, allowFail: true });
+  if (who.code !== 0 || isSignedOut(who.out) || /"loggedIn":\s*false/.test(who.out)) {
     console.log("You're not signed in to Cloudflare yet. A browser window will open: sign in, then click Allow.");
     try {
       await wrangler(['login'], { interactive: true });
     } catch {
       throw new Error(formatProblem(diagnoseWrangler(who.out || 'not authenticated')));
     }
+    who = await wrangler(WRANGLER.whoami, { quiet: true, allowFail: true });
+  }
+  accountId = await pickAccount({
+    whoamiOut: who.out,
+    envId: process.env['CLOUDFLARE_ACCOUNT_ID'] || null,
+    ask: process.stdin.isTTY ? askLine : null,
+    log: (line) => console.log(line),
+  });
+}
+
+/** @param {string} question */
+async function askLine(question) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await rl.question(question);
+  } finally {
+    rl.close();
   }
 }
 

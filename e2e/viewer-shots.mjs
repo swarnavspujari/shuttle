@@ -11,12 +11,13 @@
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { browserChoice } from './fixtures.js';
 import { publishVideo, recordWebm, startServer } from './viewer-support.js';
 
 const out = process.argv[2] || fileURLToPath(new URL('../design/screens/ux/', import.meta.url));
 await mkdir(out, { recursive: true });
 
-const browser = await chromium.launch({ channel: 'chromium', headless: true });
+const browser = await chromium.launch({ ...browserChoice(), headless: true });
 const server = await startServer();
 try {
   const webm = await recordWebm(browser, 8);

@@ -11,7 +11,7 @@
 
 import { chromium } from '@playwright/test';
 import { startFakeServer } from './fake-server.mjs';
-import { expect, test } from './fixtures.js';
+import { browserChoice, expect, test } from './fixtures.js';
 import { ask, openSender, tabIdOf, videoRecord, waitForRec } from './recorder-driver.js';
 import { delay, pollUntil } from './util.js';
 
@@ -114,7 +114,7 @@ test('set up, record with steps, stop, trim, password, watch the link', async ({
     }, { timeoutMs: 60_000, message: 'trimmed media, transcript and pattern on the server' });
 
     // --- watch the link in a fresh browser ---
-    viewer = await chromium.launch({ channel: 'chromium', headless: true });
+    viewer = await chromium.launch({ ...browserChoice(), headless: true });
     const watch = await viewer.newPage();
     await watch.goto(link);
     await expect(watch.getByRole('heading', { name: 'This video needs a password' })).toBeVisible();

@@ -6,6 +6,7 @@ name = "shuttle"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
+preview_urls = false             # no extra *-shuttle.….workers.dev address for each version
 
 [assets]
 directory = "./public"
@@ -54,8 +55,8 @@ simple = { limit = 300, period = 60 }
 crons = ["17 3 * * *"]
 
 [vars]
-APP_VERSION = "0.1.0"
-MAX_TOTAL_BYTES = "9000000000"      # stays under the 10 GB free R2 storage
+APP_VERSION = "0.2.0"
+MAX_TOTAL_BYTES = "9000000000"      # the default; setup lowers it in wrangler.local.toml when other buckets share the free 10 GB
 MAX_VIDEO_BYTES = "4000000000"
 AI_DAILY_SECONDS = "12600"          # 210 min of the ~214 free Whisper minutes a day
 PASSWORD_ITERATIONS = "600000"      # client-side PBKDF2 the gate page and the extension must use (13.2)

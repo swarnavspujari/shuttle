@@ -10,6 +10,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { chromium, expect, test } from '@playwright/test';
+import { browserChoice } from './fixtures.js';
 import { publishVideo, recordWebm, startServer } from './viewer-support.js';
 
 const PASSWORD = 'k7m2-x9qp-4tfa';
@@ -26,7 +27,7 @@ let locked;
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
-  browser = await chromium.launch({ channel: 'chromium', headless: true });
+  browser = await chromium.launch({ ...browserChoice(), headless: true });
   server = await startServer();
   const webm = await recordWebm(browser, 9);
   open = await publishVideo(server, { webm, durationMs: 9000 });

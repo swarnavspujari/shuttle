@@ -57,9 +57,13 @@ test('limits and sizes are the values of section 16.3', async () => {
   const c = await import('../../src/shared/constants.js');
   assert.equal(c.PART_SIZE, 8_388_608);
   assert.equal(c.MAX_DURATION_MS, 7_200_000);
-  assert.deepEqual({ ...c.QUALITY.high }, { width: 1920, height: 1080, bps: 5_000_000 });
+  assert.deepEqual({ ...c.QUALITY.standard }, { width: 1280, height: 720, bps: 700_000 });
+  assert.deepEqual({ ...c.QUALITY.high }, { width: 1920, height: 1080, bps: 1_200_000 });
+  assert.deepEqual({ ...c.QUALITY.highest }, { width: 3840, height: 2160, bps: 4_000_000 });
+  assert.equal(c.AUDIO_BPS, 64_000);
   assert.deepEqual({ ...c.BUBBLE_DIAMETER }, { S: 0.14, M: 0.2, L: 0.28 });
-  assert.equal(c.MIME_PREFERENCE[0], 'video/mp4;codecs=avc1.640028,mp4a.40.2');
+  assert.equal(c.MIME_PREFERENCE[0], 'video/webm;codecs=avc1.640028,opus');
+  assert.equal(c.MIME_PREFERENCE[1], 'video/mp4;codecs=avc1.640028,mp4a.40.2');
   assert.equal(c.PASSWORD_ALPHABET.length, 31);
   assert.ok(Object.isFrozen(c.PATHS) && Object.isFrozen(c.RESTRICTED_SCHEMES));
 });

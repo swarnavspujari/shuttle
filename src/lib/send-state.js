@@ -10,7 +10,8 @@
 /**
  * @typedef {Object} SendState
  * @property {'none'|'send'|'sending'|'waiting'|'failed'|'sent'} state
- *   - `none`: no server, or the video is still being recorded: no send action.
+ *   - `none`: no server, the video is still being recorded, or nothing was recorded (`failed`):
+ *     no send action.
  *   - `send`: no link and nothing sending it: show "Send link".
  *   - `sending`: the link is being made and the video sent: show progress and "Cancel".
  *   - `waiting`: sending (or keeping the link up to date) waits for the server: say why.
@@ -39,12 +40,12 @@ function stuckCode(j) {
 }
 
 /**
- * @param {{ hasServer: boolean, recording: boolean, hasRemote: boolean, jobs: Job[] }} o
- *   `jobs` are this video's jobs.
+ * @param {{ hasServer: boolean, recording: boolean, failed?: boolean, hasRemote: boolean,
+ *   jobs: Job[] }} o `jobs` are this video's jobs; `failed`: the video's state is `failed`.
  * @returns {SendState}
  */
-export function sendState({ hasServer, recording, hasRemote, jobs }) {
-  if (!hasServer || recording) return { state: 'none', code: null, cancellable: false };
+export function sendState({ hasServer, recording, failed = false, hasRemote, jobs }) {
+  if (!hasServer || recording || failed) return { state: 'none', code: null, cancellable: false };
   const create = jobs.find((j) => j.type === 'create-remote');
   if (create?.state === 'failed') return { state: 'failed', code: create.error?.code ?? null, cancellable: true };
   if (create && isOpen(create)) {

@@ -100,7 +100,8 @@ acceptance criteria from [product/user-stories.md](product/user-stories.md) or a
   requires JavaScript on the gate page. Accepted: protected links are the minority and the gate says
   so plainly.
 - R-5 Rate limiting bindings are per Cloudflare location and approximate; the D1 lockout is the global
-  backstop for passwords.
+  backstop for passwords. Measured on a real account: `RL_UNLOCK` (5 / 60 s) let 10 wrong passwords
+  through before the first 429, so the D1 lockout (50 per network per 15 min) is the real limit.
 - R-6 Local malware or a malicious extension with broad permissions can read the owner's local data;
   Chrome's isolation is the boundary.
 - R-7 The extension CSP allows `connect-src https:` because the server address is chosen at run time;

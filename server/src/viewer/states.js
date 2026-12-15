@@ -6,6 +6,24 @@
 import { html } from '../html.js';
 import { brandMark, documentHtml, formatDate, htmlResponse, icon } from './layout.js';
 
+/** The "almost ready" wording, shared by its page and by the card the viewer shows in place of a player that cannot start. */
+export const ALMOST_READY = {
+  heading: 'This video is almost ready',
+  text: html`<span class="v-js-only" hidden>It's still on its way or being updated. This page will refresh by itself.</span><span class="v-no-js">It's still on its way or being updated. Try again in a minute.</span>`,
+};
+
+/**
+ * The card of a state page. `extra` adds attributes (the viewer's hidden fallback cards).
+ * @param {{ iconName: string, heading: string, text: import('../html.js').SafeHtml|string, extra?: import('../html.js').SafeHtml|string }} o
+ */
+export function stateCard({ iconName, heading, text, extra = '' }) {
+  return html`<div class="v-state-card n-card"${extra}>
+    <span class="v-state-art">${icon(iconName, 'n-icon-24')}</span>
+    <h2 class="n-subtitle">${heading}</h2>
+    <p class="v-state-text">${text}</p>
+  </div>`;
+}
+
 /**
  * @param {{ title: string, iconName: string, heading: string, text: import('../html.js').SafeHtml|string, page?: string, refreshMs?: number }} o
  */
@@ -61,10 +79,10 @@ export function stoppedPage(expiresAt) {
 export function almostReadyPage() {
   return htmlResponse(
     stateDocument({
-      title: 'This video is almost ready',
+      title: ALMOST_READY.heading,
       iconName: 'timer',
-      heading: 'This video is almost ready',
-      text: html`<span class="v-js-only" hidden>It's still on its way or being updated. This page will refresh by itself.</span><span class="v-no-js">It's still on its way or being updated. Try again in a minute.</span>`,
+      heading: ALMOST_READY.heading,
+      text: ALMOST_READY.text,
       page: 'almost-ready',
       refreshMs: 15000,
     }),

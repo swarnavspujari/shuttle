@@ -24,9 +24,10 @@ const job = (type, state, code = null) => ({
 
 const base = { hasServer: true, recording: false, hasRemote: false, jobs: /** @type {Job[]} */ ([]) };
 
-test('no server or still recording: no send action', () => {
+test('no server, still recording or nothing recorded: no send action', () => {
   assert.equal(sendState({ ...base, hasServer: false }).state, 'none');
   assert.equal(sendState({ ...base, recording: true }).state, 'none');
+  assert.equal(sendState({ ...base, failed: true }).state, 'none');
 });
 
 test('no link and nothing sending it: Send link', () => {

@@ -6,7 +6,17 @@
  */
 import {
   DATABASE_NAME,
+  DEFAULT_CAP_BYTES,
   WRANGLER,
+  computeStorageCap,
+  describeStorageCap,
+  formatAccountChoices,
+  parseAccountChoice,
+  parseAccounts,
+  parseBucketNames,
+  parseBucketSize,
+  planAccount,
+  readLocalCap,
   existingSecrets,
   needsLookup,
   newOwnerKey,
@@ -33,6 +43,83 @@ import {
  *   log: (line: string) => void,
  * }} Deps
  */
+
+/**
+ * Says which Cloudflare account wrangler will use, before anything is made or changed (npm run
+ * setup and npm run update both start here). One account: used and named. Several: CLOUDFLARE_ACCOUNT_ID
+ * names one, or the person picks (a typed number); with nobody to ask, it stops and says how. Returns
+ * the account id to give every wrangler command as CLOUDFLARE_ACCOUNT_ID, or null when the list could
+ * not be read (wrangler then picks its own).
+ * @param {{ whoamiOut: string, envId?: string|null, ask?: ((question: string) => Promise<string>)|null,
+ *   log: (line: string) => void }} o
+ *   ask: null when nobody can answer (no terminal)
+ * @returns {Promise<string|null>}
+ */
+export async function pickAccount({ whoamiOut, envId = null, ask = null, log }) {
+  const plan = planAccount({ accounts: parseAccounts(whoamiOut), envId });
+  if (plan.kind === 'unknown') {
+    log("Could not read your Cloudflare account list, so wrangler picks the account. If that is the wrong one, run: npx wrangler whoami");
+    return null;
+  }
+  if (plan.kind === 'env') {
+    log(`Cloudflare account: ${plan.account.name} (${plan.account.id}), from CLOUDFLARE_ACCOUNT_ID.`);
+    return plan.account.id;
+  }
+  if (plan.kind === 'one') {
+    log(`Cloudflare account: ${plan.account.name} (${plan.account.id}).`);
+    return plan.account.id;
+  }
+  const list = formatAccountChoices(plan.accounts);
+  if (!ask) {
+    throw new Error(
+      `Your Cloudflare login has ${plan.accounts.length} accounts:\n${list}\n\n` +
+        'Say which one to use by setting CLOUDFLARE_ACCOUNT_ID to its id, then run this again. ' +
+        'In PowerShell: $env:CLOUDFLARE_ACCOUNT_ID="the-id"; npm run setup. In a Mac or Linux terminal: CLOUDFLARE_ACCOUNT_ID=the-id npm run setup',
+    );
+  }
+  log(`Your Cloudflare login has ${plan.accounts.length} accounts:\n${list}`);
+  for (let tries = 0; tries < 3; tries++) {
+    const picked = parseAccountChoice(await ask('Which one should Shuttle use? Type its number: '), plan.accounts);
+    if (picked) {
+      log(`Cloudflare account: ${picked.name} (${picked.id}). To skip this question, set CLOUDFLARE_ACCOUNT_ID to that id.`);
+      return picked.id;
+    }
+    log('That is not one of the numbers above.');
+  }
+  throw new Error('No account chosen. Nothing was changed.');
+}
+
+/**
+ * Works out the storage cap (issue #6): Cloudflare's free 10 GB is per account, so what other buckets
+ * hold comes off Shuttle's share. If the list or the sizes cannot be read it says so and keeps the cap
+ * the last run wrote (else 9 GB). Prints what it decided.
+ * @param {Deps} deps
+ * @param {{ bucketName: string, bucketList: string|null, recordedCap: number|null }} o
+ * @returns {Promise<number>} MAX_TOTAL_BYTES
+ */
+async function decideStorageCap(deps, { bucketName, bucketList, recordedCap }) {
+  const keep = recordedCap ?? DEFAULT_CAP_BYTES;
+  let listOut = bucketList;
+  if (listOut === null) {
+    const listed = await deps.wrangler(WRANGLER.bucketList, { quiet: true, allowFail: true });
+    listOut = listed.code === 0 ? listed.out : null;
+  }
+  const others = listOut === null ? null : parseBucketNames(listOut).filter((n) => n !== bucketName);
+  if (others === null) {
+    for (const line of describeStorageCap({ cap: keep, others: 0, unknown: [], lowered: false }, { checked: 0, failedAll: true, keptCap: keep })) deps.log(line);
+    return keep;
+  }
+  /** @type {{ name: string, bytes: number|null }[]} */
+  const sizes = [];
+  for (const name of others) {
+    const info = await deps.wrangler(WRANGLER.bucketInfo(name), { quiet: true, allowFail: true });
+    sizes.push({ name, bytes: info.code === 0 ? parseBucketSize(info.out) : null });
+  }
+  const result = computeStorageCap({ sizes, fallback: keep });
+  const failedAll = sizes.length > 0 && sizes.every((s) => s.bytes === null);
+  for (const line of describeStorageCap(result, { checked: sizes.length, failedAll, keptCap: keep })) deps.log(line);
+  return result.cap;
+}
 
 /**
  * Finds (setup: and makes) the bucket and database, then writes wrangler.local.toml from the
@@ -67,7 +154,12 @@ async function prepareConfig(deps, args, mode) {
     if (!databaseId) throw new Error('Could not read the new database id from wrangler.');
   }
   if (!databaseId) throw new Error(`No ${DATABASE_NAME} database.`); // planStorage makes this unreachable
-  deps.writeLocal(renderLocalToml(deps.template(), { databaseId, bucketName: plan.bucketName }));
+  const maxTotalBytes = await decideStorageCap(deps, {
+    bucketName: plan.bucketName,
+    bucketList,
+    recordedCap: local ? readLocalCap(local) : null,
+  });
+  deps.writeLocal(renderLocalToml(deps.template(), { databaseId, bucketName: plan.bucketName, maxTotalBytes }));
 }
 
 /**

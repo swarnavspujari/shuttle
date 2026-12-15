@@ -9,7 +9,7 @@
 
 import { chromium } from '@playwright/test';
 import { startFakeServer } from './fake-server.mjs';
-import { expect, test } from './fixtures.js';
+import { browserChoice, expect, test } from './fixtures.js';
 import { ask, openSender, tabIdOf, tabOptions, videoRecord, waitForRec } from './recorder-driver.js';
 import { delay, pollUntil } from './util.js';
 
@@ -138,7 +138,7 @@ test('record without a server, connect one, Send link: progress, link copied, pl
     expect(local.transcript.total).toBeGreaterThanOrEqual(1);
 
     // --- watch the link in a fresh browser ---
-    viewer = await chromium.launch({ channel: 'chromium', headless: true });
+    viewer = await chromium.launch({ ...browserChoice(), headless: true });
     const watch = await viewer.newPage();
     await watch.goto(link);
     const video = watch.locator('video');

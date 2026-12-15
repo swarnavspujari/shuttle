@@ -8,7 +8,7 @@
  * Exports the password helpers for tests; the browser runs `init()` when loaded as a module.
  * The video player (controls, scrub bar, keys) is player.js.
  */
-import { clock, initPlayer } from './player.js';
+import { clock, failurePlan, initPlayer, isChromium, playbackPlan, reloadOutcome } from './player.js';
 
 /** Password normalization, identical to the extension's (contracts 13.2). @param {string} p */
 export function normalizePassword(p) {
@@ -472,9 +472,100 @@ function countView() {
   if (base) void fetch(`${base}/view`, { method: 'POST', credentials: 'same-origin', cache: 'no-store' }).catch(() => {});
 }
 
+/** Milliseconds before the page asks again while the finished file is on its way. */
+const RETRY_MS = 15000;
+
+const chromiumHere = () => isChromium(navigator.userAgent, /** @type {any} */ (navigator).userAgentData?.brands);
+
+/** The sessionStorage key that counts this tab's reloads of this video ('' without a video id). */
+function reloadKey() {
+  const m = /^\/v\/([A-Za-z0-9_-]{22})/.exec(location.pathname);
+  return m ? `shuttle-reloads:${m[1]}` : '';
+}
+
+/** @returns {number} How many "almost ready" reloads this tab did for this video. */
+function reloadsDone() {
+  try {
+    const key = reloadKey();
+    return key ? Number(sessionStorage.getItem(key)) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Reloads the page after `ms`, counting the reload. */
+function reloadLater(ms) {
+  setTimeout(() => {
+    try {
+      const key = reloadKey();
+      if (key) sessionStorage.setItem(key, String(reloadsDone() + 1));
+    } catch {
+      // no storage: the page keeps reloading, as before
+    }
+    location.reload();
+  }, ms);
+}
+
+/**
+ * A player that cannot play shows a card instead of a dead picture: "almost ready" (and a reload
+ * every 15 seconds, at most RELOAD_LIMIT times) while the streamed copy is all there is, a plain
+ * message once the file is the finished one. After the last reload a Chromium browser tries the
+ * streamed copy anyway; any other browser gets the plain message. The server renders both cards
+ * hidden next to the player.
+ * @param {HTMLElement} box the player
+ * @param {HTMLVideoElement} video
+ */
+function initFallback(box, video) {
+  const final = box.dataset.mediaFinal !== '0';
+  let shown = false;
+  let gaveUp = false;
+  /** @param {'processing'|'error'} kind */
+  const show = (kind) => {
+    const card = $(`[data-fallback="${kind}"]`);
+    if (shown || !card) return;
+    shown = true;
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    box.hidden = true;
+    card.hidden = false;
+    if (kind === 'processing') reloadLater(RETRY_MS);
+  };
+  /**
+   * The player cannot play. After the reload limit a Chromium browser keeps the player (`gaveUp`)
+   * and tries the streamed copy anyway; the next error then shows the plain message.
+   * @param {'processing'|'error'} kind
+   */
+  const fail = (kind) => {
+    if (kind === 'processing') {
+      const next = gaveUp ? 'error' : reloadOutcome({ reloads: reloadsDone(), chromium: chromiumHere() });
+      if (next === 'try') {
+        gaveUp = true;
+        return;
+      }
+      kind = next === 'reload' ? 'processing' : 'error';
+    }
+    show(kind);
+  };
+  const plan = playbackPlan({
+    final,
+    mediaType: box.dataset.mediaType || null,
+    canPlayType: (t) => video.canPlayType(t),
+    chromium: chromiumHere(),
+  });
+  if (plan === 'processing') {
+    fail('processing');
+    if (!gaveUp) return;
+  }
+  video.addEventListener('error', () => fail(failurePlan(final)));
+  // The error can come before this script runs (the page's own load of the file).
+  if (video.error && video.error.code !== 1) fail(failurePlan(final));
+}
+
 function initViewer() {
   const video = /** @type {HTMLVideoElement|null} */ ($('video[data-video]'));
   const box = $('[data-player]');
+  if (box && video) initFallback(box, video);
   if (box && !initPlayer(box, { announce })) {
     // Not all of the player's markup is there: leave the browser's own controls on.
     for (const el of $$('[data-bar], [data-big]', box)) el.hidden = true;
@@ -495,7 +586,13 @@ export function init() {
   if (page === 'gate') initGate();
   else if (page === 'viewer') initViewer();
   else if (page === 'almost-ready') {
-    setTimeout(() => location.reload(), Number(document.body.dataset.refreshMs) || 15000);
+    if (reloadOutcome({ reloads: reloadsDone(), chromium: false }) === 'reload') {
+      reloadLater(Number(document.body.dataset.refreshMs) || 15000);
+    } else {
+      // Gave up: say "try again", not "this page will refresh by itself".
+      for (const el of $$('.v-js-only')) el.hidden = true;
+      for (const el of $$('.v-no-js')) el.hidden = false;
+    }
   }
 }
 

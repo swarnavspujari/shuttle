@@ -186,10 +186,13 @@
  * @property {string} [goal] What the video shows how to do, one line, written by the author on the
  *   Steps tab (the Pattern's `goal`; empty or missing means the title).
  * @property {number} createdAt
- * @property {'recording'|'recovered'|'ready'} state
+ * @property {'recording'|'recovered'|'ready'|'failed'} state `failed`: nothing could be saved
+ *   (an empty or unreadable file); the review page says so and offers Delete.
  * @property {StopReason|null} stopReason
  * @property {string[]} warnings
- * @property {string|null} mimeType
+ * @property {string|null} mimeType Container of `original.*`.
+ * @property {'video/mp4'|'video/webm'|null} [finalMimeType] Container of `final.*` (missing:
+ *   the original's container; see src/lib/containers.js).
  * @property {number} durationMs
  * @property {number} width
  * @property {number} height

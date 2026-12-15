@@ -21,7 +21,8 @@ import { send } from '../shared/messaging.js';
 import { autoTitle } from '../shared/lib.js';
 import * as db from '../store/db.js';
 import * as opfs from '../store/opfs.js';
-import { acquire, containerOf, createRecorder, extensionOf, pickMimeType } from './media.js';
+import { containerOf, extensionOf } from '../lib/containers.js';
+import { acquire, createRecorder, pickMimeType } from './media.js';
 import { createLiveUpload, stopState } from './live-upload.js';
 import { createSegmenter } from './segments.js';
 import { getApi } from './server.js';
@@ -634,9 +635,12 @@ async function stop(l, reason) {
   await opfs.closeWriter(videoId).catch(() => undefined);
   const size = l.media?.size() ?? { width: 0, height: 0 };
   const silent = l.rec.micOn && l.micPeakDb < SILENT_DB;
+  // Nothing reached the disk (a very short recording of a still, silent tab can give no bytes):
+  // never `ready`. The review page says nothing was recorded and offers Delete.
+  const empty = l.rec.kind === 'video' && l.size === 0;
   await db.updateVideo(videoId, (rec) => ({
     ...rec,
-    state: 'ready',
+    state: empty ? 'failed' : 'ready',
     stopReason: reason,
     durationMs: l.rec.activeMs,
     bytes: l.size,
@@ -646,14 +650,17 @@ async function stop(l, reason) {
   }));
 
   await l.remote;
-  if (l.upload) {
+  if (empty) {
+    // No file to send: the server video stays without one until the video is deleted.
+    await l.upload?.abort().catch(() => undefined);
+  } else if (l.upload) {
     await l.upload.detach();
     await jobs?.queue(videoId, 'finish-live');
   } else if (l.api && l.rec.kind === 'video') {
     // The server could not be reached at start: create it and send the file later.
     await jobs?.queue(videoId, 'create-remote');
   }
-  if (l.rec.kind === 'video') await jobs?.queue(videoId, 'tidy');
+  if (l.rec.kind === 'video' && !empty) await jobs?.queue(videoId, 'tidy');
 
   l.rec.state = 'stopped';
   const final = { ...l.rec };
@@ -859,14 +866,17 @@ export async function recover(closedVideoId = null) {
     if (rec.state !== 'recording' || rec.id === live?.rec.videoId) continue;
     const file = rec.kind === 'video' ? await opfs.getFile(rec.id, 'original') : null;
     const closed = rec.id === closedVideoId;
+    // Nothing reached the disk before it ended: nothing to keep (the tidy pass also marks a file
+    // it cannot read `failed`).
+    const empty = rec.kind === 'video' && (!file || file.size === 0);
     await db.updateVideo(rec.id, (r) => ({
       ...r,
-      state: closed ? 'ready' : 'recovered',
+      state: empty ? 'failed' : closed ? 'ready' : 'recovered',
       stopReason: closed ? 'stopped' : r.stopReason,
       bytes: file?.size ?? r.bytes,
     }));
     recovered.push(rec.id);
-    if (rec.kind !== 'video' || !file || file.size === 0) continue;
+    if (rec.kind !== 'video' || empty || !file) continue;
     if (rec.remote?.liveUploadId) await jobs?.queue(rec.id, 'finish-live');
     else await jobs?.queue(rec.id, 'create-remote');
     await jobs?.queue(rec.id, 'tidy');

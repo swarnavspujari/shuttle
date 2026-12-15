@@ -125,9 +125,10 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * @param {Record<string, { out: string, code: number }>} replies by wrangler's first two words
+ * @param {Record<string, string>} [env] extra environment variables
  * @returns {{ code: number|null, text: string }}
  */
-function runSetupWith(replies) {
+function runSetupWith(replies, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'shuttle-fake-npx-'));
   try {
     writeFileSync(join(dir, 'fake.mjs'), `const a = process.argv.slice(3).join(' ');
@@ -148,7 +149,7 @@ process.exit(replies[hit].code);
     copyFileSync(fileURLToPath(new URL('../wrangler.toml', import.meta.url)), join(dir, 'server', 'wrangler.toml'));
     const r = spawnSync(process.execPath, [join(dir, 'server', 'scripts', 'setup.mjs')], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${dir}${process.platform === 'win32' ? ';' : ':'}${process.env['PATH'] ?? process.env['Path'] ?? ''}` },
+      env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: '', ...env, PATH: `${dir}${process.platform === 'win32' ? ';' : ':'}${process.env['PATH'] ?? process.env['Path'] ?? ''}` },
       timeout: 30_000,
     });
     return { code: r.status, text: `${r.stdout}${r.stderr}` };
@@ -190,4 +191,28 @@ test('the script: not signed in and the login fails says how to sign in', () => 
   });
   assert.equal(r.code, 1);
   assert.match(r.text, /npx wrangler login/);
+});
+
+test('the script: a login with several accounts and no answer stops before anything is made, and names them', () => {
+  const two = JSON.stringify({ loggedIn: true, accounts: [{ name: 'Personal', id: 'a'.repeat(32) }, { name: 'Work', id: 'b'.repeat(32) }] });
+  const r = runSetupWith({ 'wrangler whoami': { out: two, code: 0 } });
+  assert.equal(r.code, 1);
+  assert.match(r.text, /2 accounts/);
+  assert.match(r.text, /Work/);
+  assert.match(r.text, /CLOUDFLARE_ACCOUNT_ID/);
+  assert.doesNotMatch(r.text, /Making your/);
+});
+
+test('the script: CLOUDFLARE_ACCOUNT_ID picks the account, is printed first and is passed on to wrangler', () => {
+  const two = JSON.stringify({ loggedIn: true, accounts: [{ name: 'Personal', id: 'a'.repeat(32) }, { name: 'Work', id: 'b'.repeat(32) }] });
+  const r = runSetupWith(
+    {
+      'wrangler whoami': { out: two, code: 0 },
+      'wrangler r2 bucket list': { out: R2_NOT_ENABLED, code: 1 }, // stops the run once past the account step
+    },
+    { CLOUDFLARE_ACCOUNT_ID: 'b'.repeat(32) },
+  );
+  assert.match(r.text, /Cloudflare account: Work \(b{32}\), from CLOUDFLARE_ACCOUNT_ID/);
+  assert.match(r.text, /doesn't have storage turned on yet/);
+  assert.doesNotMatch(r.text, /DEP0190/);
 });

@@ -62,7 +62,9 @@ Click **Reload** on the Shuttle card on `chrome://extensions`. Check the version
 - **"Your server is newer than this copy of Shuttle."** Update the extension with the
   [update guide](update.md), then reload it.
 - **"Your server is full."** New videos stay on this computer. Delete old videos in the library to
-  free space. Shuttle stops at 9 GB to stay inside Cloudflare's free 10 GB.
+  free space. Shuttle stops at 9 GB, or at less when your other storage buckets share the account, to stay
+  inside Cloudflare's free 10 GB for the whole account. Setup works that out (run `npm run update`
+  to work it out again).
 - **"Your server reached today's free transcript limit."** The rest of the transcript is made after
   the time it shows. Nothing is lost.
 - **The owner key is not accepted.** Paste the key exactly as setup printed it, starting with

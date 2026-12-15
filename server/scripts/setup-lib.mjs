@@ -229,16 +229,22 @@ export function findDatabaseId(output, name = DATABASE_NAME) {
 /**
  * wrangler.local.toml: the template with the real database id and bucket name.
  * @param {string} template wrangler.toml
- * @param {{ databaseId: string, bucketName: string }} o
+ * @param {{ databaseId: string, bucketName: string, maxTotalBytes?: number|null }} o
+ *   maxTotalBytes replaces the template's MAX_TOTAL_BYTES (the storage cap the Worker reads).
  */
-export function renderLocalToml(template, { databaseId, bucketName }) {
+export function renderLocalToml(template, { databaseId, bucketName, maxTotalBytes = null }) {
   if (!UUID.test(databaseId)) throw new Error('databaseId must be a UUID');
   if (!BUCKET_NAME.test(bucketName)) throw new Error('bad bucket name');
-  const out = template
+  let out = template
     .replace(/^database_id\s*=\s*"[^"]*"/m, `database_id = "${databaseId}"`)
     .replace(/^bucket_name\s*=\s*"[^"]*"/m, `bucket_name = "${bucketName}"`);
   if (!out.includes(databaseId) || !out.includes(`bucket_name = "${bucketName}"`)) {
     throw new Error('wrangler.toml does not have the expected database_id and bucket_name lines');
+  }
+  if (maxTotalBytes !== null) {
+    if (!Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 0) throw new Error('maxTotalBytes must be a whole number of bytes');
+    if (!/^MAX_TOTAL_BYTES\s*=\s*"[^"]*"/m.test(out)) throw new Error('wrangler.toml does not have a MAX_TOTAL_BYTES line');
+    out = out.replace(/^MAX_TOTAL_BYTES\s*=\s*"[^"]*"/m, `MAX_TOTAL_BYTES = "${maxTotalBytes}"`);
   }
   return `# Written by npm run setup. Not committed. Your own database id and bucket name.\n${out}`;
 }
@@ -254,6 +260,15 @@ export function readLocalToml(toml) {
     databaseId: db && UUID.test(db[1]) ? db[1] : null,
     bucketName: bucket ? bucket[1] : null,
   };
+}
+
+/**
+ * The storage cap recorded in an existing wrangler.local.toml (MAX_TOTAL_BYTES), or null.
+ * @param {string} toml
+ */
+export function readLocalCap(toml) {
+  const cap = /^MAX_TOTAL_BYTES\s*=\s*"(\d{1,15})"/m.exec(toml);
+  return cap ? Number(cap[1]) : null;
 }
 
 /**
@@ -316,6 +331,9 @@ export function planStorage({ local, bucketList, databaseList, override = null, 
 /** wrangler arguments for each step. Every step after the config is written uses wrangler.local.toml. */
 export const WRANGLER = Object.freeze({
   bucketList: ['r2', 'bucket', 'list'],
+  /** @param {string} name */
+  bucketInfo: (name) => ['r2', 'bucket', 'info', name, '--json'],
+  whoami: ['whoami', '--json'],
   databaseList: ['d1', 'list', '--json'],
   /** @param {string} name */
   bucketCreate: (name) => ['r2', 'bucket', 'create', name],
@@ -355,4 +373,227 @@ export function readyMessage(url, ownerKey) {
     `Owner key:      ${key}`,
     'Paste both into Shuttle > Set up your server.',
   ].join('\n');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Storage cap (issue #6): R2's free 10 GB is for the whole account, not per bucket.
+// ---------------------------------------------------------------------------------------------
+
+/** The free R2 storage of an account (Cloudflare counts a GB as 10^9 bytes). */
+export const R2_FREE_BYTES = 10_000_000_000;
+/** What Shuttle may use when it is the only bucket: 1 GB under the free allowance. */
+export const DEFAULT_CAP_BYTES = 9_000_000_000;
+/** Kept free for the sizes being a little old, rounded, or growing before the next run. */
+export const CAP_MARGIN_BYTES = 1_000_000_000;
+
+const SIZE_UNITS = /** @type {Record<string, number>} */ ({
+  B: 1,
+  KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12, PB: 1e15,
+  KIB: 1024, MIB: 1024 ** 2, GIB: 1024 ** 3, TIB: 1024 ** 4, PIB: 1024 ** 5,
+});
+
+/**
+ * "1.23 GB", "980 kB", "0 B", "1,23 GB" (a comma as the decimal mark) → bytes, rounded up. A plain
+ * number is taken as bytes. Anything else → null.
+ * @param {unknown} value
+ * @returns {number|null}
+ */
+export function parseSize(value) {
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? Math.ceil(value) : null;
+  if (typeof value !== 'string') return null;
+  const m = /^\s*([0-9][0-9.,]*)\s*([kKMGTP]?i?B)?\s*$/.exec(value);
+  if (!m) return null;
+  let num = m[1];
+  if (num.includes(',') && num.includes('.')) num = num.replace(/,/g, '');
+  else if ((num.match(/,/g) || []).length === 1 && !num.includes('.')) num = num.replace(',', '.');
+  else num = num.replace(/,/g, '');
+  const n = Number(num);
+  const unit = SIZE_UNITS[(m[2] || 'B').toUpperCase()];
+  if (!Number.isFinite(n) || !unit) return null;
+  return Math.ceil(n * unit);
+}
+
+/**
+ * The size of a bucket from `wrangler r2 bucket info NAME --json` (or its text form, `bucket_size: …`).
+ * Null when it cannot be read.
+ * @param {string} output
+ * @returns {number|null}
+ */
+export function parseBucketSize(output) {
+  const start = output.indexOf('{');
+  if (start >= 0) {
+    try {
+      const info = JSON.parse(output.slice(start, output.lastIndexOf('}') + 1));
+      if (info && typeof info === 'object' && 'bucket_size' in info) return parseSize(info.bucket_size);
+    } catch {
+      // fall through to the text form
+    }
+  }
+  const m = /^\s*"?bucket_size"?\s*[:=]\s*"?([^"\r\n]+?)"?,?\s*$/im.exec(output);
+  return m ? parseSize(m[1]) : null;
+}
+
+/**
+ * Where the cap goes, from how much the other buckets hold. `sizes` has one entry per other bucket,
+ * null for one whose size could not be read. Without a number for every bucket the cap can only be
+ * an estimate, so it is lowered by what is known and `unknown` lists the rest.
+ * @param {{ sizes: { name: string, bytes: number|null }[], fallback?: number }} o
+ *   fallback: the cap to keep when no other bucket could be read (default 9 GB)
+ * @returns {{ cap: number, others: number, unknown: string[], lowered: boolean }}
+ */
+export function computeStorageCap({ sizes, fallback = DEFAULT_CAP_BYTES }) {
+  const unknown = sizes.filter((s) => s.bytes === null).map((s) => s.name);
+  const known = sizes.filter((s) => s.bytes !== null);
+  const others = known.reduce((sum, s) => sum + /** @type {number} */ (s.bytes), 0);
+  if (sizes.length > 0 && known.length === 0) return { cap: fallback, others: 0, unknown, lowered: false };
+  const room = Math.max(0, R2_FREE_BYTES - CAP_MARGIN_BYTES - others);
+  // Whole 100 MB steps, rounded down so the 1 GB margin is never eaten.
+  const cap = Math.floor(Math.min(DEFAULT_CAP_BYTES, room) / 1e8) * 1e8;
+  return { cap, others, unknown, lowered: cap < DEFAULT_CAP_BYTES };
+}
+
+/** @param {number} bytes e.g. 5800000000 → "5.8 GB" */
+export function formatGB(bytes) {
+  return `${(bytes / 1e9).toFixed(1)} GB`;
+}
+
+/**
+ * The lines setup prints about the cap it decided on.
+ * @param {ReturnType<typeof computeStorageCap>} r
+ * @param {{ checked: number, failedAll?: boolean, keptCap?: number|null }} ctx
+ *   checked: how many other buckets there are; failedAll: the list or every size could not be read
+ * @returns {string[]}
+ */
+export function describeStorageCap(r, { checked, failedAll = false, keptCap = null }) {
+  if (failedAll) {
+    const kept = keptCap ?? DEFAULT_CAP_BYTES;
+    return [
+      `Could not read the size of the other storage buckets in this account, so Shuttle's storage cap stays at ${formatGB(kept)}.`,
+      `Cloudflare's free 10 GB is for the whole account: if other buckets hold more than ${formatGB(R2_FREE_BYTES - kept)}, Shuttle can pass it.`,
+      'Run npm run update again to retry.',
+    ];
+  }
+  const lines = [];
+  if (checked === 0) {
+    lines.push(`No other storage buckets in this account: Shuttle's storage cap is ${formatGB(r.cap)}, under Cloudflare's free 10 GB.`);
+  } else if (!r.lowered) {
+    lines.push(`Other storage buckets in this account hold ${formatGB(r.others)}. Shuttle's storage cap stays at ${formatGB(r.cap)}, under Cloudflare's free 10 GB.`);
+  } else if (r.cap === 0) {
+    lines.push(
+      `Other storage buckets in this account hold ${formatGB(r.others)}, which leaves no room for Shuttle under Cloudflare's free 10 GB. ` +
+        "Shuttle's storage cap is 0: no new video will be sent to your server until you free space or pay for more R2.",
+    );
+  } else {
+    lines.push(
+      `Other storage buckets in this account hold ${formatGB(r.others)}. Cloudflare's free 10 GB is for the whole account, ` +
+        `so Shuttle's storage cap is ${formatGB(r.cap)} (not ${formatGB(DEFAULT_CAP_BYTES)}), keeping 1 GB spare.`,
+    );
+  }
+  if (r.unknown.length) {
+    lines.push(`Could not read the size of: ${r.unknown.join(', ')}. They are not counted, so the cap may be too high.`);
+  }
+  if (checked > 0) lines.push('Run npm run update after you add a lot to your other buckets, and the cap is worked out again.');
+  return lines;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Which Cloudflare account (issue #8).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The accounts in `wrangler whoami --json` output ({ accounts: [{ id, name }] }) or, failing that,
+ * in the table `wrangler whoami` prints (`│ Account Name │ Account ID │` rows).
+ * @param {string} output
+ * @returns {{ name: string, id: string }[]}
+ */
+export function parseAccounts(output) {
+  const start = output.indexOf('{');
+  if (start >= 0) {
+    try {
+      const who = JSON.parse(output.slice(start, output.lastIndexOf('}') + 1));
+      if (who && Array.isArray(who.accounts)) {
+        return who.accounts
+          .filter((/** @type {any} */ a) => a && typeof a.id === 'string' && /^[0-9a-f]{32}$/i.test(a.id))
+          .map((/** @type {any} */ a) => ({ name: typeof a.name === 'string' ? a.name : a.id, id: a.id.toLowerCase() }));
+      }
+    } catch {
+      // fall through to the table
+    }
+  }
+  const rows = [...output.matchAll(/^\s*[│|]\s*(.+?)\s*[│|]\s*([0-9a-f]{32})\s*[│|]?\s*$/gim)];
+  return rows.map((m) => ({ name: m[1], id: m[2].toLowerCase() }));
+}
+
+/**
+ * Decides which account wrangler will use.
+ *  - env: CLOUDFLARE_ACCOUNT_ID is set → that one (an id that is not one of the accounts is an error)
+ *  - one: the only account
+ *  - choose: several, none named → the person has to pick (a prompt, or the environment variable)
+ *  - unknown: the list could not be read → wrangler's own choice stands
+ * @param {{ accounts: { name: string, id: string }[], envId?: string|null }} o
+ * @returns {{ kind: 'env'|'one'|'unknown', account: { name: string, id: string }|null }
+ *   | { kind: 'choose', accounts: { name: string, id: string }[] }}
+ */
+export function planAccount({ accounts, envId = null }) {
+  const wanted = envId ? envId.trim().toLowerCase() : '';
+  if (wanted) {
+    if (!/^[0-9a-f]{32}$/.test(wanted)) throw new Error('CLOUDFLARE_ACCOUNT_ID must be the 32-character account id (Cloudflare dashboard > the account\'s ... menu > Copy account ID).');
+    if (accounts.length && !accounts.some((a) => a.id === wanted)) {
+      throw new Error(
+        `CLOUDFLARE_ACCOUNT_ID is ${wanted}, which is not one of the accounts you can use here:\n` +
+          accounts.map((a) => `  ${a.name}  ${a.id}`).join('\n'),
+      );
+    }
+    return { kind: 'env', account: accounts.find((a) => a.id === wanted) || { name: wanted, id: wanted } };
+  }
+  if (accounts.length === 1) return { kind: 'one', account: accounts[0] };
+  if (accounts.length > 1) return { kind: 'choose', accounts };
+  return { kind: 'unknown', account: null };
+}
+
+/** @param {{ name: string, id: string }[]} accounts */
+export function formatAccountChoices(accounts) {
+  return accounts.map((a, i) => `  ${i + 1}. ${a.name}  (${a.id})`).join('\n');
+}
+
+/**
+ * The account a typed answer names: its number in the list, or its id. Null for anything else.
+ * @param {string} answer
+ * @param {{ name: string, id: string }[]} accounts
+ */
+export function parseAccountChoice(answer, accounts) {
+  const a = answer.trim().toLowerCase();
+  if (/^\d{1,3}$/.test(a)) return accounts[Number(a) - 1] || null;
+  return accounts.find((x) => x.id === a) || null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Running wrangler without `shell: true` plus an argument list (Node's DEP0190).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * One argument for a Windows command line (cmd.exe). Plain words stay as they are; anything else
+ * is wrapped in double quotes. Characters cmd.exe would act on inside quotes are refused, so an odd
+ * argument stops here instead of running something else.
+ * @param {string} arg
+ */
+export function quoteArg(arg) {
+  if (/^[A-Za-z0-9_@+=:,./\\-]+$/.test(arg)) return arg;
+  if (/["\r\n%^&|<>!]/.test(arg)) throw new Error(`Cannot pass this argument to wrangler safely: ${JSON.stringify(arg)}`);
+  return `"${arg}"`;
+}
+
+/**
+ * How to start wrangler. The wrangler in server/node_modules runs straight under this Node (no shell,
+ * so no .cmd file and no quoting problem on Windows). Without it (setup run before npm install),
+ * `npx wrangler` runs as ONE command string through the shell on Windows, and as a plain spawn
+ * elsewhere. Never an argument list together with `shell: true`.
+ * @param {{ platform: string, nodePath: string, wranglerBin: string|null, args: string[] }} o
+ *   wranglerBin: the path of wrangler's bin/wrangler.js when it exists
+ * @returns {{ command: string, args: string[], shell: boolean }}
+ */
+export function wranglerCommand({ platform, nodePath, wranglerBin, args }) {
+  if (wranglerBin) return { command: nodePath, args: [wranglerBin, ...args], shell: false };
+  if (platform === 'win32') return { command: ['npx', 'wrangler', ...args].map(quoteArg).join(' '), args: [], shell: true };
+  return { command: 'npx', args: ['wrangler', ...args], shell: false };
 }

@@ -163,3 +163,106 @@ test('every wrangler step after the config uses wrangler.local.toml; migrations 
   }
   assert.deepEqual(WRANGLER.migrate, ['d1', 'migrations', 'apply', 'shuttle', '--remote', '--force', '-c', 'wrangler.local.toml']);
 });
+
+// ---- storage cap, account and spawn helpers ----------------------------------------------------
+
+import {
+  computeStorageCap, formatAccountChoices, parseAccountChoice, parseAccounts, parseBucketSize, parseSize,
+  quoteArg, readLocalCap, wranglerCommand,
+} from '../scripts/setup-lib.mjs';
+
+test('parseSize: what wrangler prints, with decimal and binary units, a comma as decimal mark, and junk', () => {
+  assert.equal(parseSize('0 B'), 0);
+  assert.equal(parseSize('1.23 GB'), 1_230_000_000);
+  assert.equal(parseSize('980 kB'), 980_000);
+  assert.equal(parseSize('12.3 MB'), 12_300_000);
+  assert.equal(parseSize('1,23 GB'), 1_230_000_000);
+  assert.equal(parseSize('1,234.5 MB'), 1_234_500_000);
+  assert.equal(parseSize('2 GiB'), 2 * 1024 ** 3);
+  assert.equal(parseSize('1.5 TB'), 1_500_000_000_000);
+  assert.equal(parseSize(4096), 4096);
+  for (const bad of ['', 'big', '-1 GB', '1 XB', null, undefined, {}, NaN]) assert.equal(parseSize(bad), null, String(bad));
+});
+
+test('parseBucketSize: JSON from r2 bucket info --json, the text form, and nonsense', () => {
+  assert.equal(parseBucketSize('{"name":"a","object_count":"1,234","bucket_size":"4.56 GB"}'), 4_560_000_000);
+  assert.equal(parseBucketSize('{"bucket_size": 1000}'), 1000);
+  assert.equal(parseBucketSize(' ⛅️ wrangler 4.171.0\n{\n  "bucket_size": "0 B"\n}\n'), 0);
+  assert.equal(parseBucketSize("Getting info for 'a'...\nname:  a\nobject_count:  3\nbucket_size:  980 kB\n"), 980_000);
+  assert.equal(parseBucketSize('{"name":"a"}'), null);
+  assert.equal(parseBucketSize('✘ [ERROR] not found'), null);
+  assert.equal(parseBucketSize(''), null);
+});
+
+test('computeStorageCap: 10 GB free, minus 1 GB spare, minus the others; never above 9 GB, never below 0', () => {
+  const sz = (/** @type {(number|null)[]} */ ...bytes) => bytes.map((b, i) => ({ name: `b${i}`, bytes: b }));
+  assert.equal(computeStorageCap({ sizes: [] }).cap, 9e9);
+  assert.equal(computeStorageCap({ sizes: sz(0, 0) }).cap, 9e9);
+  assert.equal(computeStorageCap({ sizes: sz(0, 1e6) }).cap, 8.9e9, 'floor: even 1 MB of others costs one 100 MB step, so the margin stays whole');
+  assert.deepEqual(computeStorageCap({ sizes: sz(4e9) }), { cap: 5e9, others: 4e9, unknown: [], lowered: true });
+  assert.equal(computeStorageCap({ sizes: sz(4_040_000_000) }).cap, 4_900_000_000, 'rounded down to 100 MB, never up');
+  assert.equal(computeStorageCap({ sizes: sz(4_001_000_000) }).cap, 4_900_000_000, 'floor, not round: the 1 GB margin is never eaten');
+  assert.equal(computeStorageCap({ sizes: sz(4_100_000_001) }).cap, 4_800_000_000);
+  assert.equal(computeStorageCap({ sizes: sz(9.5e9, 3e9) }).cap, 0);
+  assert.deepEqual(computeStorageCap({ sizes: sz(2e9, null) }).unknown, ['b1']);
+  assert.equal(computeStorageCap({ sizes: sz(2e9, null) }).cap, 7e9);
+  assert.equal(computeStorageCap({ sizes: sz(null, null), fallback: 6e9 }).cap, 6e9, 'nothing readable: keep what was');
+});
+
+test('renderLocalToml writes the cap into MAX_TOTAL_BYTES and readLocalCap reads it back; the template stays 9 GB', () => {
+  const out = renderLocalToml(TEMPLATE, { databaseId: UUID, bucketName: 'shuttle-videos', maxTotalBytes: 4_500_000_000 });
+  assert.match(out, /^MAX_TOTAL_BYTES = "4500000000"/m);
+  assert.equal(readLocalCap(out), 4_500_000_000);
+  assert.match(out, /^MAX_VIDEO_BYTES = "4000000000"/m, 'other settings are untouched');
+  assert.equal(readLocalCap(renderLocalToml(TEMPLATE, { databaseId: UUID, bucketName: 'shuttle-videos' })), 9_000_000_000);
+  assert.match(TEMPLATE, /^MAX_TOTAL_BYTES = "9000000000"/m);
+  assert.throws(() => renderLocalToml(TEMPLATE, { databaseId: UUID, bucketName: 'shuttle-videos', maxTotalBytes: -1 }), /whole number/);
+  assert.throws(() => renderLocalToml(TEMPLATE, { databaseId: UUID, bucketName: 'shuttle-videos', maxTotalBytes: 1.5 }), /whole number/);
+  assert.throws(() => renderLocalToml('database_id = "x"', { databaseId: UUID, bucketName: 'shuttle-videos', maxTotalBytes: 5 }));
+});
+
+test('parseAccounts: whoami --json, the text table, and nothing readable', () => {
+  const a = 'a'.repeat(32);
+  const b = 'B'.repeat(32);
+  assert.deepEqual(parseAccounts(JSON.stringify({ loggedIn: true, accounts: [{ name: 'Me', id: a }, { name: 'Co', id: b }, { name: 'bad', id: 'x' }] })), [
+    { name: 'Me', id: a },
+    { name: 'Co', id: b.toLowerCase() },
+  ]);
+  const table = `Getting User settings...\n┌────┬────┐\n│ Account Name │ Account ID │\n├────┼────┤\n│ Me's Account │ ${a} │\n│ Work │ ${a.replace(/a/g, 'c')} │\n└────┴────┘`;
+  assert.deepEqual(parseAccounts(table).map((x) => x.name), ["Me's Account", 'Work']);
+  assert.deepEqual(parseAccounts('You are not authenticated.'), []);
+  assert.deepEqual(parseAccounts('{"loggedIn":false}'), []);
+  const list = [{ name: 'One', id: a }, { name: 'Two', id: b.toLowerCase() }];
+  assert.match(formatAccountChoices(list), /1\. One {2}\(a+\)\n {2}2\. Two/);
+  assert.equal(parseAccountChoice(' 2 ', list), list[1]);
+  assert.equal(parseAccountChoice(a, list), list[0]);
+  assert.equal(parseAccountChoice('3', list), null);
+  assert.equal(parseAccountChoice('', list), null);
+});
+
+test('wranglerCommand: never an argument list together with a shell (Node DEP0190)', () => {
+  const args = ['secret', 'put', 'OWNER_KEY', '-c', 'wrangler.local.toml'];
+  const own = wranglerCommand({ platform: 'win32', nodePath: 'C:\\Program Files\\nodejs\\node.exe', wranglerBin: 'C:\\s\\wrangler.js', args });
+  assert.deepEqual(own, { command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\s\\wrangler.js', ...args], shell: false });
+  const win = wranglerCommand({ platform: 'win32', nodePath: 'node', wranglerBin: null, args });
+  assert.deepEqual(win, { command: 'npx wrangler secret put OWNER_KEY -c wrangler.local.toml', args: [], shell: true });
+  const mac = wranglerCommand({ platform: 'darwin', nodePath: 'node', wranglerBin: null, args });
+  assert.deepEqual(mac, { command: 'npx', args: ['wrangler', ...args], shell: false });
+  for (const c of [own, win, mac]) assert.ok(!(c.shell && c.args.length), 'shell: true only with one command string');
+});
+
+test('quoteArg: plain words as they are, spaces quoted, anything cmd.exe would act on refused', () => {
+  assert.equal(quoteArg('--bucket=shuttle-videos'), '--bucket=shuttle-videos');
+  assert.equal(quoteArg('C:\\a\\b.toml'), 'C:\\a\\b.toml');
+  assert.equal(quoteArg('two words'), '"two words"');
+  for (const bad of ['a&b', 'a|b', 'a"b', '%PATH%', 'a^b', 'a>b', 'a\nb']) assert.throws(() => quoteArg(bad), /Cannot pass/, bad);
+});
+
+test('setup.mjs starts wrangler through wranglerCommand and never passes an argument list with shell: true', () => {
+  const src = readFileSync(new URL('../scripts/setup.mjs', import.meta.url), 'utf8');
+  assert.match(src, /wranglerCommand\(/);
+  assert.doesNotMatch(src, /shell:\s*process\.platform/);
+  assert.match(src, /CLOUDFLARE_ACCOUNT_ID: accountId/);
+  // The account is named before anything else talks to Cloudflare for real.
+  assert.ok(src.indexOf('await signIn()') < src.indexOf('runSetup(deps, args)'));
+});

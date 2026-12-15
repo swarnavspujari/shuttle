@@ -150,7 +150,11 @@ export async function startFakeServer({ partSize = 256 * 1024 } = {}) {
     const url = new URL(req.url ?? '/', 'http://x');
     const path = url.pathname;
     const method = req.method ?? 'GET';
-    const data = await body(req);
+    // A browser that closes while it sends a part (the end of a test, while the final file is
+    // still on its way) resets the connection: that request is over, and nothing else is wrong.
+    // Unhandled, the rejection ("aborted") failed whichever test was running.
+    const data = await body(req).catch(() => null);
+    if (data === null) return;
     requests.push({ method, path, at: Date.now(), bytes: data.length });
     const origin = `http://${req.headers.host}`;
 

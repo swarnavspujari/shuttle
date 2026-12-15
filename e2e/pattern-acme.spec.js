@@ -16,7 +16,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test } from './fixtures.js';
+import { browserChoice, expect, test } from './fixtures.js';
 import { ask, configureServer, openSender, tabIdOf, waitForRec } from './recorder-driver.js';
 import { delay, pollUntil } from './util.js';
 
@@ -258,7 +258,7 @@ test('the Acme flow gives an ai.md an agent can follow; goal, rename and passwor
     const password = await sheet.getByRole('textbox', { name: 'Password' }).inputValue();
     expect(password.length).toBeGreaterThanOrEqual(8);
     await review.keyboard.press('Escape');
-    viewer = await chromium.launch({ channel: 'chromium', headless: true });
+    viewer = await chromium.launch({ ...browserChoice(), headless: true });
     const watch = await viewer.newPage();
     await watch.goto(link);
     await watch.locator('#gate-password').fill(password);

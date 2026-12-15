@@ -40,6 +40,8 @@ export async function page(rc) {
     createdAt: v.created_at,
     durationMs: v.duration_ms,
     mediaType: v.media_type,
+    // Rows from before migration 0004 have no value: they are final.
+    mediaFinal: v.media_final !== 0,
     hasPoster: v.has_poster === 1,
     files,
     allowDownload: v.allow_download === 1,

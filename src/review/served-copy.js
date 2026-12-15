@@ -60,7 +60,9 @@ export function createServedCopy(o) {
       const info = api ? await api.getVideo(videoId).catch(() => null) : null;
       // `processing`: an upload that hides the copy is already open; `recording`: no copy yet.
       if (api && info?.status === 'ready') {
-        const mimeType = rec.mimeType?.startsWith('video/mp4') ? 'video/mp4' : 'video/webm';
+        // Never completed: the final file replaces it, so it has the final file's container
+        // (finalContainer in src/lib/containers.js).
+        const mimeType = rec.finalMimeType ?? (rec.mimeType?.startsWith('video/mp4') ? 'video/mp4' : 'video/webm');
         const upload = await api.startUpload(videoId, { mimeType, hidePrevious: true }).catch(() => null);
         if (upload) await setHide((h) => ({ minVersion: h?.minVersion ?? minVersion, uploadId: upload.uploadId }));
       }

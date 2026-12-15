@@ -148,6 +148,18 @@ function appbarShell(middle, ...actions) {
 }
 
 /**
+ * The file the player plays, on the original's timeline: the tidied copy while it has no edits,
+ * else the kept seekable copy (`preview.mp4`, for H.264 recorded in WebM, which Chrome cannot
+ * seek in), else the original. `final.*` and the original can be in different containers.
+ * @param {VideoRecord} video
+ * @returns {Promise<File|null>}
+ */
+async function seekableFile(video) {
+  const final = video.finalEditsVersion === 0 ? await opfs.getFile(video.id, `final.${videoExtension(video)}`) : null;
+  return final ?? (await opfs.getFile(video.id, 'preview.mp4')) ?? (await opfs.getFile(video.id, 'original'));
+}
+
+/**
  * @param {string|null} link
  * @param {HTMLElement} btn
  */
@@ -183,7 +195,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
   let rawTranscript = null;
   /** This video's jobs: whether a "Send link" is running, waiting or failed. */
   let jobs = await db.listJobs(videoId);
-  const sendInfo = () => sending.sendState({ hasServer, recording: video.state === 'recording', hasRemote: !!video.remote, jobs });
+  const sendInfo = () => sending.sendState({ hasServer, recording: video.state === 'recording', failed: video.state === 'failed', hasRemote: !!video.remote, jobs });
   let lastSend = sendInfo().state;
 
   // Edits and their history --------------------------------------------------------------------------
@@ -346,10 +358,37 @@ async function renderReview(initial, hasServer, copyOnStop) {
     } else ui.showToast('Your link is ready.', { action: { label: 'Copy link', onClick: () => void onCopyLink() } });
   };
 
+  // Nothing was recorded (an empty or unreadable file): the only thing to do is delete it.
+  const onDeleteFailed = async () => {
+    const yes = await ui.confirmDialog({
+      title: 'Delete this recording?',
+      body: video.remote
+        ? "This deletes it from this computer and from your server. The link stops working. This can't be undone."
+        : "This deletes it from this computer. This can't be undone.",
+      confirmLabel: 'Delete',
+      cancelLabel: 'Cancel',
+      danger: true,
+    });
+    if (!yes) return;
+    const ok = await send(TARGET.SW, MSG.JOB_DELETE, { videoId }).then(() => true, () => false);
+    if (!ok) {
+      ui.showToast('Something went wrong. Try again.');
+      return;
+    }
+    openLibrary();
+  };
+
   // Notices (6.7) ----------------------------------------------------------------------------------------
   const renderNotices = () => {
     /** @type {HTMLElement[]} */
     const list = [];
+    if (video.state === 'failed') {
+      list.push(notice({
+        tone: 'error',
+        text: "Nothing was recorded, so there's no video to keep. Delete it and record again.",
+        action: { label: 'Delete', onClick: () => void onDeleteFailed() },
+      }));
+    }
     if (video.state === 'recovered') {
       list.push(notice({ tone: 'warn', text: `This video was cut short when Chrome closed. Everything up to ${time.formatDuration(d)} is saved.` }));
     }
@@ -432,7 +471,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
     const ext = videoExtension(video);
     /** @type {{ label: string, icon?: string, onSelect: () => void, disabled?: boolean }[]} */
     const items = [];
-    if (isVideo) {
+    if (isVideo && video.state !== 'failed') {
       const ready = finalIsCurrent(video);
       items.push({
         label: ready ? `Video (.${ext})` : `Video (.${ext}) · Preparing your video…`,
@@ -477,6 +516,8 @@ async function renderReview(initial, hasServer, copyOnStop) {
   // Player and timeline ----------------------------------------------------------------------------------
   /** @type {ReturnType<typeof createPlayer>|null} */
   let player = null;
+  /** @type {File|null} The file the player plays. */
+  let playing = null;
   /** @type {ReturnType<typeof createTimeline>|null} */
   let timeline = null;
   const transcriptTab = isVideo
@@ -689,14 +730,13 @@ async function renderReview(initial, hasServer, copyOnStop) {
 
   // Left column ----------------------------------------------------------------------------------------
   if (isVideo) {
-    const ext = videoExtension(video);
-    const useFinal = video.finalEditsVersion === 0;
-    const file =
-      (useFinal ? await opfs.getFile(videoId, `final.${ext}`) : null) ??
-      (await opfs.getFile(videoId, `original.${ext}`));
-    if (!file) {
+    const file = await seekableFile(video);
+    if (video.state === 'failed') {
+      // Nothing to play: the notice above says so.
+    } else if (!file) {
       left.append(notice({ tone: 'info', text: 'Trimming needs the original file, which is on another computer.' }));
     } else {
+      playing = file;
       player = createPlayer({
         src: URL.createObjectURL(file),
         durationMs: d,
@@ -739,6 +779,19 @@ async function renderReview(initial, hasServer, copyOnStop) {
     const [fresh, list] = await Promise.all([db.getVideo(videoId), db.listJobs(videoId)]);
     if (fresh) video = fresh;
     jobs = list;
+    // Playing an original Chrome cannot seek in (H.264 in WebM): switch to its tidied copy once
+    // there is one. Playing the tidied copy when a render replaced it: switch to the copy kept for
+    // seeking (or the original).
+    const stale =
+      (playing?.name === 'original.webm' && video.finalMimeType === 'video/mp4') ||
+      (playing?.name.startsWith('final.') && video.finalEditsVersion !== 0);
+    if (player && stale) {
+      const better = await seekableFile(video);
+      if (better && better.name !== playing?.name) {
+        playing = better;
+        player.setSource(URL.createObjectURL(better));
+      }
+    }
     renderStatus();
     renderNotices();
     transcriptTab?.update(transcriptView());
@@ -847,7 +900,8 @@ async function renderReview(initial, hasServer, copyOnStop) {
   if (firstOpen) {
     mark_opened();
     const link = linkOf();
-    if (link && copyOnStop) {
+    // Nothing was recorded: no link to hand out.
+    if (link && copyOnStop && video.state !== 'failed') {
       const ok = await ui.copyText(link);
       if (ok) ui.showToast('Link copied. Paste it anywhere.');
       else ui.showToast('Your link is ready.', { action: { label: 'Copy link', onClick: () => void onCopyLink() } });

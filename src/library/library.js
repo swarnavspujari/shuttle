@@ -205,7 +205,7 @@ function linkOf(item) {
 /** @param {Item} item */
 function sendInfo(item) {
   const v = item.local;
-  return sending.sendState({ hasServer, recording: v?.state === 'recording', hasRemote: !!v?.remote, jobs: item.jobs });
+  return sending.sendState({ hasServer, recording: v?.state === 'recording', failed: v?.state === 'failed', hasRemote: !!v?.remote, jobs: item.jobs });
 }
 
 /** @param {Item} item @returns {string} */
@@ -246,6 +246,7 @@ function card(item) {
   const expiresAt = r?.expiresAt ?? item.info?.expiresAt ?? null;
   /** @type {HTMLElement[]} */
   const states = [];
+  if (v?.state === 'failed') states.push(stateIcon('error', 'Nothing was recorded'));
   if (hasPassword) states.push(stateIcon('lock', 'Password'));
   if (expiresAt) states.push(stateIcon('calendar-expiry', `Stops working ${time.formatDate(Date.parse(expiresAt), Date.now())}`));
   const sendNow = sendInfo(item);

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icons/icon-128.png" width="96" height="96" alt="The Shuttle mark: a cornflower-blue weaving shuttle on a dark square">
+  <img src="icons/icon-128.png" width="96" height="96" alt="The Shuttle mark: a light play triangle with a coral record dot and a cornflower-blue thread tail, on a dark square">
 </p>
 
 <h1 align="center">Shuttle</h1>
@@ -233,7 +233,8 @@ this once, in about 10 minutes.
 2. **Turn on storage first.** In the [Cloudflare dashboard](https://dash.cloudflare.com), click
    **Storage & databases** in the left menu, then **R2 Object Storage**, and turn it on with the
    free plan (the button may say **Purchase R2 Plan** or **Add R2 subscription**). Cloudflare may
-   ask for a card. You are not charged within the free 10 GB.
+   ask for a card. You are not charged while all your R2 buckets together stay within the free 10 GB;
+   setup keeps Shuttle under that (see [storage](#limits)).
 3. Install [Node.js](https://nodejs.org) 22.12 or newer, and [Git](https://git-scm.com).
 4. Open a terminal and get Shuttle's code:
 
@@ -381,12 +382,19 @@ Shuttle reach that one address. Shuttle asks for no other site.
 |---|---|---|---|
 | Workers: 100,000 requests a day (resets 00:00 UTC). One view uses about 10–40 requests. | none (can't be raised on Free) | Sending fails; Shuttle keeps videos on your computer and tries again ("Can't reach your server…") | Cloudflare's own error page (error 1027) instead of the video, until 00:00 UTC |
 | Workers: 10 ms CPU per request | no hashing on the server, streams not buffered | a rare failed request, tried again | a rare Cloudflare error page; reloading works |
-| R2: 10 GB stored | 9 GB in all, 4 GB per video | "Your server is almost full" at 90%, "Your server is full…" at 100%; new videos stay on your computer | nothing: existing links keep working |
+| R2: 10 GB stored, for the whole account (all buckets together) | 9 GB in all, less what your other buckets hold (setup works it out); 4 GB per video | "Your server is almost full" at 90%, "Your server is full…" at 100%; new videos stay on your computer | nothing: existing links keep working |
 | R2: 1M writes, 10M reads a month | 8 MiB parts | a heavy month could fail writes; tried again | — |
 | Workers AI: about 214 minutes of transcript a day | 210 minutes a day | "Your server reached today's free transcript limit. The rest will be done after {time}." | the transcript is not ready yet |
 | D1: 100,000 rows written a day | about 3 rows per view, about 20 per video | — | views stop counting for the day; watching works |
 
-Shuttle never bills you by surprise: Cloudflare's free plan fails a request instead of charging.
+The 10 GB of R2 storage is per Cloudflare account, not per bucket. `npm run setup` and `npm run update`
+read the size of your other buckets and lower Shuttle's storage cap so that Shuttle and the others stay
+under 10 GB with 1 GB to spare (it prints what it decided). If it cannot read them, it keeps the
+cap it had and says so. Run `npm run update` after you add a lot to other buckets; Shuttle does not
+watch them between runs.
+
+Shuttle never bills you by surprise on Workers: Cloudflare's free plan fails a request instead of charging.
+R2 storage is the one exception to know about: past 10 GB in the whole account, R2 bills the extra.
 Workers Paid ($5 a month) lifts the request and CPU limits, with no change to Shuttle.
 
 ### What Shuttle cannot do
@@ -411,14 +419,15 @@ Workers Paid ($5 a month) lifts the request and CPU limits, with no change to Sh
 - Open a password-protected link without JavaScript, because the viewer's browser checks the
   password. On an old phone that takes 1 to 3 seconds.
 
-### What has only been tested locally
+### What has been tested
 
-The automated tests run the server on a local stand-in for Cloudflare. These have never run on a
-real Cloudflare account:
+The automated tests run the server on a local stand-in for Cloudflare. `npm run setup` has also been
+run on a real Cloudflare account (Windows 11, Chrome 158, wrangler 4.171.0), and these worked there:
+uploads (one part and several), a byte-identical download, range requests, the password gate,
+a revoked link answering 410, delete, and transcription on real Workers AI. Cloudflare's real rate
+limiter answers 429 but loosely (see the server README).
 
-- transcription on real Workers AI;
-- Cloudflare's real rate limiter;
-- `npm run setup` and `npm run update` on a real account.
+Not tested on a real account yet: `npm run update`.
 
 Also not tested: Edge, Brave and other Chromium browsers (they may work), and the Chrome Web Store
 version (Shuttle is not in the store yet).
@@ -439,6 +448,9 @@ What Loom has and Shuttle does not:
   timeline.
 - AI titles, summaries and chapters.
 - Names of the people who watched. Shuttle counts views and keeps no names.
+
+Loom is a trademark of Atlassian. Shuttle is an independent project and is not affiliated with or
+endorsed by Loom or Atlassian.
 
 ## Roadmap
 

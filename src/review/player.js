@@ -30,6 +30,8 @@ const SPEEDS = ['0.5', '1', '1.25', '1.5', '2'];
  * @property {() => void} toggleFullscreen
  * @property {(e: Edits) => void} setEdits
  * @property {(cues: Cue[]|null) => void} setCues Cues in edited time; null hides the button.
+ * @property {(src: string) => void} setSource Plays another file of the same timeline from the
+ *   same place (a copy Chrome can seek in, once it exists).
  */
 
 /**
@@ -227,6 +229,19 @@ export function createPlayer(o) {
       ccBtn.hidden = !cues;
       if (!cues) captionsOn = false;
       render();
+    },
+    setSource: (src) => {
+      const at = video.currentTime;
+      const playing = !video.paused && !video.ended;
+      video.addEventListener(
+        'loadedmetadata',
+        () => {
+          video.currentTime = at;
+          if (playing) void video.play().catch(() => undefined);
+        },
+        { once: true },
+      );
+      video.src = src;
     },
   };
 }

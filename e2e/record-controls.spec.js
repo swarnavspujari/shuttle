@@ -241,4 +241,13 @@ test('after the offscreen document dies mid-recording, the video is recovered an
     message: 'complete after recovery',
   });
   expect(video.media?.length).toBe(rec.bytes);
+  // WebM reaches the disk as it is written (issue #4: the MP4 recorder had written nothing readable
+  // by then), so what is lost is at most the last 1 s chunk the recorder had not handed over yet.
+  // The tidy pass reads the length from the file.
+  const tidied = await pollUntil(async () => {
+    const r = await videoRecord(popup, videoId);
+    return r?.finalEditsVersion === 0 ? r : null;
+  }, { timeoutMs: 20_000, message: 'tidy pass' });
+  console.log(`crash after 3 s: kept ${tidied.durationMs} ms (stored before: ${rec.durationMs} ms), ${tidied.bytes} bytes`);
+  expect(tidied.durationMs).toBeGreaterThan(1500);
 });

@@ -6,6 +6,60 @@ All notable changes to Shuttle are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+Smaller videos, no more empty or lost recordings, a safer setup, and a new icon.
+
+### Changed
+
+- A new icon: a play triangle with a coral record dot, whose line runs on into a blue thread
+  tail, on the dark tile. The toolbar, the extensions page and the viewer page use it, with
+  simpler drawings at 16 and 32 pixels so it stays clear in the toolbar.
+- Videos are about half the size, and look as good or better. Shuttle now records H.264 in WebM
+  with a key frame every 10 seconds and lower bitrates (1.2 Mbps at the default quality, 64 kbps
+  sound), then copies the video into an MP4 file without re-encoding it. On a mostly still screen
+  this measured about 7 MB a minute instead of 15. The MP4 that your link serves and that
+  **Save file** saves has AAC sound where Chrome can make it, the sound format Safari and iPhone
+  play best.
+- Setup and update say which Cloudflare account they will use before they change anything. If your
+  login has several accounts, setup asks you to pick one, or you can name it with the
+  `CLOUDFLARE_ACCOUNT_ID` setting. The account you pick is used for every step.
+
+### Fixed
+
+- A very short recording of a still, silent tab could be saved with nothing in it and shown as
+  ready. Now the review page says "Nothing was recorded" and offers Delete, and the library marks
+  it.
+- A share link opened in Safari or on an iPhone right after you stop recording no longer shows a
+  player that never starts. While the finished MP4 is still on its way, those browsers see "This
+  video is almost ready" and the page refreshes by itself (for about 10 minutes) until it can
+  play. If a video cannot be played even once finished, the page now says so instead of showing a
+  dead player. To get this on your server, run `npm run update` in `server/`.
+- A crash or a closed control window in the first seconds of a recording could lose all of it.
+  Now at most the last second is lost with the default WebM recording. Browsers that cannot
+  record H.264 in WebM fall back to MP4, which can lose about 2 seconds.
+- Setup and update now take other storage buckets into account. Cloudflare's free 10 GB of storage is
+  for your whole account, not for each bucket, so Shuttle used to be able to pass it without a
+  warning when you had other buckets. They now read the size of your other buckets, lower Shuttle's
+  storage cap to leave room (keeping 1 GB spare), and print what they decided. If they cannot read
+  the sizes, they say so and keep the cap they had. The README no longer says you are not charged
+  within "the free 10 GB" without saying it is shared.
+- `npm run setup` no longer prints Node's `DEP0190` warning on Windows. It runs the wrangler that
+  came with the server instead of going through a command shell.
+- Your server no longer gets an extra public `workers.dev` address for each uploaded version (turned
+  off in `wrangler.toml`, which also removes Cloudflare's "Preview URLs" warning when you deploy).
+
+### Documentation
+
+- The server README now lists what has been checked on a real Cloudflare account (setup, uploads,
+  downloads, range requests, the password gate, turned-off links, delete and transcription), and says
+  that only `npm run update` has not been tried there yet.
+- The server README explains that Cloudflare's rate limiter is counted per location and is only
+  roughly exact: 10 wrong passwords got through before the first "too many tries" answer. The
+  database lockout (50 wrong passwords in 15 minutes from one network) is the real limit.
+- Not changed: setup still reads wrangler's text output. Cloudflare's newer `cf` command-line tool
+  may replace wrangler later; nothing is broken today.
+
 ## [0.1.0] - 2026-12-14
 
 The first public release. Record. Trim. Send.

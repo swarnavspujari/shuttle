@@ -233,10 +233,15 @@ camera bubble, the pill and step capture. Rule:
 - Mix: one `AudioContext`; tab/system audio → `MediaStreamAudioDestinationNode`; in tab mode also →
   `ctx.destination` so the user still hears the tab (never for desktop audio: echo); mic → `GainNode`
   (mute = gain 0) → destination node.
-- Recorder: `MediaRecorder(new MediaStream([videoTrack, mixedAudioTrack]), { mimeType, videoBitsPerSecond, audioBitsPerSecond: 128_000 })`,
-  `mimeType` = first supported of `MIME_PREFERENCE` (16.3), bitrate standard 2.5 Mbps, high 5 Mbps,
-  highest 12 Mbps, `start(1000)` (1 s chunks). Set `videoKeyFrameIntervalDuration: 1000` (Chrome's MP4 recorder writes one fragment per key-frame interval and only whole fragments reach the disk, so a crash or a closed window loses about 2 s instead of 4) when the
-  option exists.
+- Recorder: `MediaRecorder(new MediaStream([videoTrack, mixedAudioTrack]), { mimeType, videoBitsPerSecond, audioBitsPerSecond: AUDIO_BPS })`,
+  `mimeType` = first supported of `MIME_PREFERENCE` (16.3): H.264 in WebM first. Bitrate standard
+  700 kbps, high 1.2 Mbps, highest 4 Mbps (16.3), audio 64 kbps, `start(1000)` (1 s chunks). Set
+  `videoKeyFrameIntervalDuration` when the option exists: 10 s for WebM (WebM is written frame by
+  frame, so a crash or a closed window loses only the last 1 s chunk whatever the interval, and long
+  intervals halve the size of mostly still screens), 1 s for the MP4 fallback (Chrome's MP4 recorder
+  writes one fragment per key-frame interval and only whole fragments reach the disk, so a crash
+  loses about 2 s; with 10 s nothing is on disk for the first 10 s). Measured in Chrome 158 on a
+  scripted 1080p30 screen: 7.1 to 7.4 MB per minute (was 15.2 with MP4, 5 Mbps, 1 s key frames).
 - Transcript segments: 16 kHz mono 16-bit PCM WAV files of about 30 s (4.2). Not made when there is
   no audio track or no server.
 - Silence watch: an `AnalyserNode` on the mic; if the mic RMS stays under -50 dBFS for the whole
@@ -538,10 +543,12 @@ SW at start and used as the server id). `stepId` = `'s_' + base64url(8 bytes)` t
  * @property {string} title
  * @property {boolean} titleEdited
  * @property {number} createdAt
- * @property {'recording'|'recovered'|'ready'} state     'recording' while live; 'recovered' after crash recovery
+ * @property {'recording'|'recovered'|'ready'|'failed'} state  'recording' while live; 'recovered' after crash recovery;
+ *                                                     'failed' when nothing could be saved (empty or unreadable file)
  * @property {StopReason|null} stopReason
  * @property {string[]} warnings                         e.g. 'mic-silent'
- * @property {string|null} mimeType                      of original
+ * @property {string|null} mimeType                      container of original.*
+ * @property {'video/mp4'|'video/webm'|null} [finalMimeType]  container of final.* (missing: as original)
  * @property {number} durationMs                         original active duration
  * @property {number} width
  * @property {number} height
@@ -574,7 +581,10 @@ SW at start and used as the server id). `stepId` = `'s_' + base64url(8 bytes)` t
 ### 8.4 OPFS (extension origin, `src/store/opfs.js`)
 ```
 /videos/{videoId}/original.{mp4|webm}   live recording, appended through the sync access handle worker
-/videos/{videoId}/final.{mp4|webm}      tidy or edited output (replaced atomically: write final.tmp, then move)
+/videos/{videoId}/final.{mp4|webm}      tidy or edited output (replaced atomically: write final.tmp, then move);
+                                        H.264 is always in final.mp4, also when original.* is WebM
+/videos/{videoId}/preview.mp4           H.264-in-WebM originals only: the tidy output kept when a render
+                                        replaces final.mp4 (Chrome cannot seek in original.webm)
 /videos/{videoId}/poster.webp           640 px wide, picture 1.5 s in (not the first frame)
 /videos/{videoId}/waveform.bin          Float32Array peaks, 100 per second of original
 /videos/{videoId}/audio/{n}.wav         transcript segment (16 kHz mono WAV) until its job is done (then deleted)
@@ -608,9 +618,20 @@ so everything written before a crash survives (a `createWritable` stream would l
 
 ### 9.2 Tidy pass (after every stop, `prepare.js`)
 MediaRecorder output has no duration and no seek index. `tidy(videoId)` remuxes `original.*` to
-`final.*` without re-encoding (mediabunny `Conversion`, `fastStart: 'in-memory'` up to 1 GB,
-`'reserve'` above), then makes `poster.webp` and `waveform.bin`. On a recovered (truncated) file it
-reads up to the last complete fragment/cluster. If there are edits, `render` runs instead (9.4).
+`final.*` (mediabunny `Conversion`, `fastStart: 'in-memory'` up to 1 GB, index at the end above),
+then makes `poster.webp` and `waveform.bin`. The video is copied, never re-encoded. H.264 goes into
+`final.mp4` also when it was recorded in WebM (`finalMimeType: 'video/mp4'`); VP8 and VP9 stay in
+WebM. Opus going into MP4 is re-encoded to AAC when `canEncodeAudio('aac')` (64 kbps, else 96 kbps:
+Chrome's Windows encoder takes 96 kbps and up), because Safari plays Opus in MP4 badly or not at
+all; without an AAC encoder Opus is copied. On a recovered (truncated) file it reads up to the last
+complete fragment/cluster. An empty original, or one with no readable video, marks the video
+`failed` (never `ready`); so does a Stop with 0 bytes recorded, and crash recovery of an empty file.
+The review page then says "Nothing was recorded" and offers Delete. If there are edits, `render`
+runs instead (9.4).
+
+Chrome cannot seek in H.264 recorded in WebM (no index: `PIPELINE_ERROR_DECODE`), so the review page
+plays `final.*` while it has no edits, `preview.mp4` (9.4) when it has, and switches from
+`original.webm` to one of them as soon as it exists.
 
 ### 9.3 Sending the final file
 `send-final` job: `startUpload(id, { mimeType, hidePrevious })` → parts from `final.*` → `complete`.
@@ -648,8 +669,10 @@ copy of each video's bytes in R2 operations and upload bandwidth; no extra stora
 - Saving: the review page writes `edits` + `editsVersion+1` to IndexedDB 2 s after the last change
   and sends `off/kick`. The offscreen `render` job (latest `editsVersion` only; an older running render
   is aborted with `AbortController`) re-encodes the kept ranges of `original.*` into `final.tmp` with
-  mediabunny (decode → re-timestamp → encode H.264/AAC or VP9/Opus at the source bitrate; exact
-  cuts, not keyframe-snapped), moves it to `final.*`, makes a new poster, then queues `send-final`,
+  mediabunny (decode → re-timestamp → encode H.264 in MP4 with AAC (Opus when AAC cannot be encoded),
+  or VP9/Opus in WebM, at the source video bitrate and `AUDIO_BPS`; exact cuts, not keyframe-snapped),
+  keeps the tidy output as `preview.mp4` when the original is H.264 in WebM (8.4), moves the render
+  to `final.*`, makes a new poster, then queues `send-final`,
   `stitch` and `publish` (step `videoMs` change).
 - `Undo all changes` = edits back to `{ 0, null, [] }` → `render` becomes a plain `tidy`.
 
@@ -706,6 +729,7 @@ name = "shuttle"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
+preview_urls = false             # no extra *-shuttle.….workers.dev address for each version
 
 [assets]
 directory = "./public"
@@ -754,8 +778,8 @@ simple = { limit = 300, period = 60 }
 crons = ["17 3 * * *"]
 
 [vars]
-APP_VERSION = "0.1.0"
-MAX_TOTAL_BYTES = "9000000000"      # stays under the 10 GB free R2 storage
+APP_VERSION = "0.2.0"
+MAX_TOTAL_BYTES = "9000000000"      # the default; setup lowers it in wrangler.local.toml when other buckets share the free 10 GB
 MAX_VIDEO_BYTES = "4000000000"
 AI_DAILY_SECONDS = "12600"          # 210 min of the ~214 free Whisper minutes a day
 PASSWORD_ITERATIONS = "600000"      # client-side PBKDF2 the gate page and the extension must use (13.2)
@@ -788,7 +812,7 @@ PASSWORD_ITERATIONS = "600000"      # client-side PBKDF2 the gate page and the e
 ### 10.3 Owner endpoints
 | Method, path | Request | Success | Errors |
 |---|---|---|---|
-| `GET /api/health` (no auth, no Origin check) | — | 200 `{ "name": "shuttle", "version": "0.1.0", "apiVersion": 1 }` | — |
+| `GET /api/health` (no auth, no Origin check) | — | 200 `{ "name": "shuttle", "version": "0.2.0", "apiVersion": 1 }` | — |
 | `GET /api/me` | — | 200 `{ "apiVersion": 1, "usage": { "bytes", "videos", "capBytes", "maxVideoBytes" }, "ai": { "secondsToday", "dailySeconds", "resetAt" }, "limits": { "partSize": 8388608, "maxDurationMs": 7200000 } }` | 401, 429 |
 | `POST /api/videos` | `{ "id": "v_…", "title": string 1–120, "kind": "video"\|"steps", "media": { "mimeType": "video/mp4"\|"video/webm" } \| null, "link": { "password": LinkKey\|null, "expiresAt": iso\|null, "allowDownload": bool } }` (`LinkKey` in 13.2) | 201 `{ "video": VideoInfo, "upload": { "uploadId", "partSize" } \| null }` (`upload` when `media` given) | 400, 409 (id exists: body has `video`), 507 |
 | `GET /api/videos?cursor={c}&limit={1–100, default 50}` | — | 200 `{ "videos": VideoInfo[], "nextCursor": string\|null }` newest first; cursor = opaque base64url of `created_at,id` | 400 |
@@ -1080,7 +1104,7 @@ Client-side stretching: the slow PBKDF2 runs in the browser (extension or viewer
 
 ## 14. Rate limits, headers, CSP
 
-### 14.1 Rate limits (Workers Rate Limiting binding; per Cloudflare location, approximate)
+### 14.1 Rate limits (Workers Rate Limiting binding; per Cloudflare location, eventually consistent, so a ceiling and not an exact count: 10 wrong passwords passed `RL_UNLOCK` on a real account; the D1 lockout is the exact limit)
 | Limiter | Key | Limit | Applied to |
 |---|---|---|---|
 | `RL_API` | IP | 600 / 60 s | every `/api/*` request except health |
@@ -1128,7 +1152,7 @@ event handlers or `href`/`src` except as escaped text. Step page URLs are shown 
   "manifest_version": 3,
   "name": "Shuttle",
   "short_name": "Shuttle",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Record your screen, trim, and send a private link with a transcript and a step-by-step guide.",
   "minimum_chrome_version": "120",
   "incognito": "not_allowed",
@@ -1205,18 +1229,18 @@ export const LAST_MINUTES_WARN_MS = 300_000;
 export const SEGMENT_MS = 30_000;
 export const CHUNK_MS = 1000;
 export const MIME_PREFERENCE = Object.freeze([
-  'video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2',
-  'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus']);
+  'video/webm;codecs=avc1.640028,opus', 'video/mp4;codecs=avc1.640028,mp4a.40.2',
+  'video/mp4;codecs=avc1,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus']);
 export const SEGMENT_MIME = 'audio/wav';
 export const PCM_SAMPLE_RATE = 16_000;
 export const PASSWORD_ITERATIONS = 600_000;
 export const PASSWORD_SALT_BYTES = 16;
 export const BUBBLE_DIAMETER = Object.freeze({ S: 0.14, M: 0.20, L: 0.28 }); // of output height, screen mode
 export const QUALITY = Object.freeze({
-  standard: { width: 1280, height: 720, bps: 2_500_000 },
-  high: { width: 1920, height: 1080, bps: 5_000_000 },
-  highest: { width: 3840, height: 2160, bps: 12_000_000 } });
-export const AUDIO_BPS = 128_000;
+  standard: { width: 1280, height: 720, bps: 700_000 },
+  high: { width: 1920, height: 1080, bps: 1_200_000 },
+  highest: { width: 3840, height: 2160, bps: 4_000_000 } });
+export const AUDIO_BPS = 64_000;
 export const DISK_WARN_BYTES = 2_000_000_000;
 export const DISK_STOP_BYTES = 300_000_000;
 export const CAPTURE_MIN_GAP_MS = 500;

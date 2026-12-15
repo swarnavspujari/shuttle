@@ -94,7 +94,8 @@ test('a trim made after the offscreen document closed is saved and served (S-06)
     expect(cutMs).toBeGreaterThan(0);
     const expectedMs = recorded.durationMs - saved.edits.trimStartMs - cutMs;
     expect(saved.edits.trimStartMs).toBe(1000);
-    const ext = saved.mimeType === 'video/mp4' ? 'mp4' : 'webm';
+    // The final file's own container (H.264 recorded in WebM is made into MP4).
+    const ext = (saved.finalMimeType ?? saved.mimeType) === 'video/mp4' ? 'mp4' : 'webm';
     const final = await inspectMedia(popup, videoId, { file: `final.${ext}` });
     expect(Math.abs(final.durationS * 1000 - expectedMs)).toBeLessThan(400);
     await pollUntil(async () => Math.abs(Number((await row())?.['d'] ?? 0) - expectedMs) < 400, {

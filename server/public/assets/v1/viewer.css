@@ -518,3 +518,8 @@
     border: 1px solid CanvasText;
   }
 }
+
+/* The cards that stand in for a player that cannot play (shown by viewer.js, hidden until then). */
+.v-player-col > .v-state-card {
+  margin: var(--space-6) auto;
+}

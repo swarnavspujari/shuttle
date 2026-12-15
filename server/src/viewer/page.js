@@ -5,9 +5,10 @@
  * from the video (title, transcript, steps, page addresses) is escaped by `html`. Page addresses
  * are text, never links. The video id never appears here, only the slug.
  */
-import { html } from '../html.js';
+import { html, raw } from '../html.js';
 import { documentHtml, formatDate, formatDuration, icon } from './layout.js';
 import { playerHtml } from './player.js';
+import { ALMOST_READY, stateCard } from './states.js';
 
 /**
  * @typedef {{ startMs: number, endMs: number, text: string }} Cue
@@ -161,7 +162,7 @@ function stepsPanel(slug, steps, o) {
 /**
  * @param {{
  *   slug: string, title: string, kind: 'video'|'steps', createdAt: number, durationMs: number,
- *   mediaType: string|null, hasPoster: boolean, files: Set<string>, allowDownload: boolean,
+ *   mediaType: string|null, mediaFinal?: boolean, hasPoster: boolean, files: Set<string>, allowDownload: boolean,
  *   transcript: TranscriptDoc|null, steps: StepView[], shot?: ShotSize
  * }} v
  */
@@ -210,6 +211,15 @@ export function viewerDocument(v) {
         durationMs: v.durationMs,
         hasPoster: v.hasPoster,
         captionsLanguage: v.files.has('captions.vtt') ? (v.transcript ? v.transcript.language : 'en') : null,
+        mediaType: v.mediaType,
+        mediaFinal: v.mediaFinal !== false,
+      })}
+      ${stateCard({ iconName: 'timer', heading: ALMOST_READY.heading, text: ALMOST_READY.text, extra: raw(' data-fallback="processing" hidden') })}
+      ${stateCard({
+        iconName: 'warning',
+        heading: "This video can't be played in this browser",
+        text: 'Try opening the link in another browser, such as Chrome.',
+        extra: raw(' data-fallback="error" hidden'),
       })}
     </section>
     <section class="v-side" aria-label="Transcript and steps" data-first="${stepsFirst ? 'steps' : 'transcript'}">

@@ -13,6 +13,7 @@ import { iso } from './http.js';
  * @property {'recording'|'processing'|'ready'} status
  * @property {string|null} media_key
  * @property {number} [media_hidden] 1 while a trim hides the shared copy (migration 0003)
+ * @property {number} [media_final] 0 while the served file is the streamed live copy, 1 once it is the finished file (migration 0004; older rows are 1)
  * @property {string|null} media_type
  * @property {number} media_bytes
  * @property {number} files_bytes

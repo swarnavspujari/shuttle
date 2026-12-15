@@ -288,11 +288,16 @@ export async function acquire({ options, streamId, tabSize = null, layout, onCam
 }
 
 /**
- * Key frame every second. Chrome's MP4 recorder writes a fragment per key frame interval, and
- * only whole fragments reach the disk: with 2 s (contract 4) a closed window or a crash lost up
- * to about 4 s; with 1 s about 2 s. The cost is a slightly bigger file.
+ * Key frame interval by container. WebM (the first choice, H.264 in WebM) is written frame by frame,
+ * so a closed window or a crash loses only the last 1 s chunk (CHUNK_MS) whatever the interval
+ * (measured: a crash 3 s in kept 1.95 s), and a key frame every 10 s keeps mostly still screens
+ * about half the size of 1 s. Chrome's MP4 recorder
+ * (the fallback when a browser cannot put H.264 in WebM) writes only whole fragments, one per key
+ * frame interval: with 1 s a crash loses about 2 s, with 10 s nothing is on disk for the first
+ * 10 s. So MP4 keeps 1 s.
  */
-const KEY_FRAME_MS = 1000;
+const KEY_FRAME_MS = 10_000;
+const MP4_KEY_FRAME_MS = 1000;
 
 /** @returns {string} The first container and codecs this browser can record (section 16.3). */
 export function pickMimeType() {
@@ -316,20 +321,7 @@ export function createRecorder(media, quality, mimeType) {
     mimeType,
     videoBitsPerSecond: Math.min(QUALITY[quality].bps, media.bitrate),
     audioBitsPerSecond: AUDIO_BPS,
-    videoKeyFrameIntervalDuration: KEY_FRAME_MS,
+    videoKeyFrameIntervalDuration: mimeType.startsWith('video/mp4') ? MP4_KEY_FRAME_MS : KEY_FRAME_MS,
   };
   return new MediaRecorder(new MediaStream(tracks), options);
-}
-
-/**
- * @param {string|null} mimeType A recorder type such as `video/mp4;codecs=…`.
- * @returns {'video/mp4'|'video/webm'} The container, as the server API names it.
- */
-export function containerOf(mimeType) {
-  return mimeType?.startsWith('video/mp4') ? 'video/mp4' : 'video/webm';
-}
-
-/** @param {string} mimeType @returns {'mp4'|'webm'} */
-export function extensionOf(mimeType) {
-  return mimeType.startsWith('video/mp4') ? 'mp4' : 'webm';
 }

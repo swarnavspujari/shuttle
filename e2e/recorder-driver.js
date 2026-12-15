@@ -157,13 +157,18 @@ export async function tabIdOf(serviceWorker, prefix) {
  * @property {number} audioRmsDb RMS of the decoded audio in dBFS (-Infinity: no audio).
  * @property {number} audioDurationS
  * @property {number} decodedFrames Frames decoded while playing the whole file (when asked).
+ * @property {string} codec The video codec (mediabunny's name: `avc`, `vp9`, …).
+ * @property {string} audioCodec The audio codec (`aac`, `opus`, …; empty: no audio track).
+ * @property {boolean} remuxed True when the player was given an MP4 copy of the file: Chrome
+ *   cannot seek in H.264 recorded in WebM (no index), so such a file is copied into MP4 first,
+ *   packet for packet, like the tidy pass does.
  * @property {number[][]} samples RGB at the asked points, per asked time.
  * @property {string} sha256
  */
 
 /**
  * Loads a stored file of a video in a `<video>` element of an extension page and reports what it
- * contains.
+ * contains. `size` and `sha256` are of the stored file.
  * @param {Page} page An extension page.
  * @param {string} videoId
  * @param {{ file?: string, times?: number[], points?: [number, number][], play?: boolean }} [o]
@@ -191,9 +196,31 @@ export function inspectMedia(page, videoId, o = {}) {
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       const sha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
+      const mb = await import(chrome.runtime.getURL('vendor/mediabunny.js'));
+      /** @type {Blob} */
+      let playable = data;
+      let codec = '';
+      let audioCodec = '';
+      let remuxed = false;
+      {
+        const input = new mb.Input({ source: new mb.BlobSource(data), formats: mb.ALL_FORMATS });
+        const track = await input.getPrimaryVideoTrack();
+        codec = track?.codec ?? '';
+        audioCodec = (await input.getPrimaryAudioTrack())?.codec ?? '';
+        if (codec === 'avc' && data.name.endsWith('.webm')) {
+          const target = new mb.BufferTarget();
+          const output = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart: 'in-memory' }), target });
+          const conversion = await mb.Conversion.init({ input, output, tracks: 'primary', showWarnings: false });
+          await conversion.execute();
+          playable = new Blob([target.buffer], { type: 'video/mp4' });
+          remuxed = true;
+        }
+        input.dispose();
+      }
+
       const video = document.createElement('video');
       video.muted = true;
-      video.src = URL.createObjectURL(data);
+      video.src = URL.createObjectURL(playable);
       document.body.append(video);
       /** @param {string} name @param {number} [ms] */
       const once = (name, ms = 5000) =>
@@ -274,6 +301,9 @@ export function inspectMedia(page, videoId, o = {}) {
         decodedFrames,
         samples,
         sha256,
+        codec,
+        audioCodec,
+        remuxed,
       };
     },
     { videoId, file: o.file ?? null, times: o.times ?? [], points: o.points ?? [], play: o.play ?? false },

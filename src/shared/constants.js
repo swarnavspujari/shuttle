@@ -8,13 +8,19 @@
 
 export const API_VERSION = 1;
 /** The extension version (manifest.json `version`; a unit test keeps them equal). The offscreen document has no `chrome.runtime.getManifest`. */
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 export const PART_SIZE = 8 * 1024 * 1024;
 export const MAX_DURATION_MS = 7_200_000;
 export const LAST_MINUTES_WARN_MS = 300_000;
 export const SEGMENT_MS = 30_000;
 export const CHUNK_MS = 1000;
+/**
+ * What the recorder writes, best first. H.264 in WebM comes first: WebM reaches the disk frame by
+ * frame, so long key frame intervals (smaller files) cost nothing on a crash, and the tidy pass
+ * copies the H.264 into an MP4 that plays everywhere (docs/contracts.md 9.2).
+ */
 export const MIME_PREFERENCE = Object.freeze([
+  'video/webm;codecs=avc1.640028,opus',
   'video/mp4;codecs=avc1.640028,mp4a.40.2',
   'video/mp4;codecs=avc1,mp4a.40.2',
   'video/webm;codecs=vp9,opus',
@@ -27,11 +33,11 @@ export const PASSWORD_SALT_BYTES = 16;
 /** Bubble diameter as a share of the output height (screen mode). */
 export const BUBBLE_DIAMETER = Object.freeze({ S: 0.14, M: 0.2, L: 0.28 });
 export const QUALITY = Object.freeze({
-  standard: Object.freeze({ width: 1280, height: 720, bps: 2_500_000 }),
-  high: Object.freeze({ width: 1920, height: 1080, bps: 5_000_000 }),
-  highest: Object.freeze({ width: 3840, height: 2160, bps: 12_000_000 }),
+  standard: Object.freeze({ width: 1280, height: 720, bps: 700_000 }),
+  high: Object.freeze({ width: 1920, height: 1080, bps: 1_200_000 }),
+  highest: Object.freeze({ width: 3840, height: 2160, bps: 4_000_000 }),
 });
-export const AUDIO_BPS = 128_000;
+export const AUDIO_BPS = 64_000;
 export const DISK_WARN_BYTES = 2_000_000_000;
 export const DISK_STOP_BYTES = 300_000_000;
 export const CAPTURE_MIN_GAP_MS = 500;

@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runSetup, runUpdate } from '../scripts/setup-flow.mjs';
-import { parseArgs, readLocalToml, renderLocalToml } from '../scripts/setup-lib.mjs';
+import { pickAccount, runSetup, runUpdate } from '../scripts/setup-flow.mjs';
+import { parseArgs, readLocalCap, readLocalToml, renderLocalToml } from '../scripts/setup-lib.mjs';
 
 const TEMPLATE = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
 const DB_ID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
@@ -20,6 +20,8 @@ function fakeAccount({ local = null, replies = {} } = {}) {
   const calls = [];
   /** @type {string[]} */
   const events = [];
+  /** @type {string[]} */
+  const logs = [];
   const state = { local };
   const defaults = {
     'r2 bucket list': { out: 'name: shuttle-videos\n' },
@@ -52,10 +54,12 @@ function fakeAccount({ local = null, replies = {} } = {}) {
       events.push(`health ${url}`);
     },
     rand: (n) => new Uint8Array(n).fill(7),
-    log: () => {},
+    log: (line) => {
+      logs.push(line);
+    },
   };
   const commands = () => calls.map((c) => c.args.join(' '));
-  return { deps, calls, events, state, commands };
+  return { deps, calls, events, state, commands, logs };
 }
 
 const localFile = (bucketName = 'shuttle-videos') => renderLocalToml(TEMPLATE, { databaseId: DB_ID, bucketName });
@@ -66,6 +70,7 @@ test('update: applies pending database changes before it publishes, with the loc
   const done = await runUpdate(a.deps, parseArgs(['--deploy-only']));
   assert.equal(done, 'Your server is updated: https://shuttle.acme.workers.dev');
   assert.deepEqual(a.commands(), [
+    'r2 bucket list', // only to work out the storage cap
     'd1 migrations apply shuttle --remote --force -c wrangler.local.toml',
     'deploy -c wrangler.local.toml',
   ]);
@@ -78,15 +83,15 @@ test('update: applies pending database changes before it publishes, with the loc
 test('update: makes no storage, database or secret, and keeps the recorded names', async () => {
   const a = fakeAccount({ local: localFile('shuttle-videos-abc123') });
   await runUpdate(a.deps, parseArgs(['--deploy-only']));
-  for (const c of a.commands()) assert.doesNotMatch(c, /create|secret|lifecycle|list/);
+  for (const c of a.commands()) assert.doesNotMatch(c, /create|secret|lifecycle|d1 list/);
   assert.deepEqual(readLocalToml(a.state.local ?? ''), { databaseId: DB_ID, bucketName: 'shuttle-videos-abc123' });
 });
 
 test('update: wrangler.local.toml is written again from the new wrangler.toml (new settings reach the server)', async () => {
-  const old = localFile().replace('APP_VERSION = "0.1.0"', 'APP_VERSION = "0.0.9"');
+  const old = localFile().replace('APP_VERSION = "0.2.0"', 'APP_VERSION = "0.0.9"');
   const a = fakeAccount({ local: old });
   await runUpdate(a.deps, parseArgs(['--deploy-only']));
-  assert.match(a.state.local ?? '', /APP_VERSION = "0\.1\.0"/);
+  assert.match(a.state.local ?? '', /APP_VERSION = "0\.2\.0"/);
   assert.match(a.state.local ?? '', new RegExp(`database_id = "${DB_ID}"`));
 });
 
@@ -167,4 +172,119 @@ test('setup --new-key replaces only the owner key, on stdin, never in an argumen
   assert.ok(done.includes(key));
   for (const c of a.calls) assert.ok(!c.args.join(' ').includes(key), 'not an argument');
   assert.ok(!(a.state.local ?? '').includes(key), 'not in wrangler.local.toml');
+});
+
+// ---- storage cap (issue #6) -------------------------------------------------------------------
+
+const GB = 1e9;
+/** Bucket list plus `bucket info` answers for other buckets: { name: 'size text' | null (fails) }. */
+function withOthers(/** @type {Record<string, string|null>} */ others, /** @type {Record<string, { code?: number, out?: string }>} */ extra = {}) {
+  /** @type {Record<string, { code?: number, out?: string }>} */
+  const replies = { 'r2 bucket list': { out: ['shuttle-videos', ...Object.keys(others)].map((n) => `name: ${n}\n`).join('') }, ...extra };
+  for (const [name, size] of Object.entries(others)) {
+    replies[`r2 bucket info ${name} --json`] =
+      size === null ? { code: 1, out: '✘ [ERROR] nope' } : { out: JSON.stringify({ name, object_count: '1', bucket_size: size }) };
+  }
+  return replies;
+}
+
+test('setup: other buckets lower the cap so Shuttle plus the others stay under 10 GB, and it says so', async () => {
+  const a = fakeAccount({ replies: withOthers({ photos: '4 GB', backups: '500 MB' }) });
+  await runSetup(a.deps, parseArgs([]));
+  assert.equal(readLocalCap(a.state.local ?? ''), 4.5 * GB); // 10 - 1 spare - 4.5 elsewhere
+  assert.match(a.state.local ?? '', /^MAX_TOTAL_BYTES = "4500000000"/m);
+  const said = a.logs.join('\n');
+  assert.match(said, /hold 4\.5 GB/);
+  assert.match(said, /cap is 4\.5 GB \(not 9\.0 GB\)/);
+  assert.ok(a.commands().includes('r2 bucket info photos --json'));
+  assert.ok(!a.commands().some((c) => c.includes('info shuttle-videos')), "Shuttle's own bucket is not counted");
+});
+
+test('setup: no other buckets keep 9 GB; a small one costs one 100 MB step', async () => {
+  const none = fakeAccount();
+  await runSetup(none.deps, parseArgs([]));
+  assert.equal(readLocalCap(none.state.local ?? ''), 9 * GB);
+  assert.match(none.logs.join('\n'), /No other storage buckets/);
+  const small = fakeAccount({ replies: withOthers({ notes: '12.3 MB' }) });
+  await runSetup(small.deps, parseArgs([]));
+  // Rounded down to a whole 100 MB step, so the 1 GB spare stays whole even for a small bucket.
+  assert.equal(readLocalCap(small.state.local ?? ''), 8.9 * GB);
+  assert.match(small.logs.join('\n'), /storage cap is 8\.9 GB/);
+});
+
+test('setup: other buckets that fill the account give a cap of 0 and a plain warning', async () => {
+  const a = fakeAccount({ replies: withOthers({ big: '9.5 GB' }) });
+  await runSetup(a.deps, parseArgs([]));
+  assert.equal(readLocalCap(a.state.local ?? ''), 0);
+  assert.match(a.logs.join('\n'), /no room for Shuttle/);
+});
+
+test('setup: a bucket whose size cannot be read is named; the readable ones still lower the cap', async () => {
+  const a = fakeAccount({ replies: withOthers({ photos: '2 GB', mystery: null }) });
+  await runSetup(a.deps, parseArgs([]));
+  assert.equal(readLocalCap(a.state.local ?? ''), 7 * GB);
+  assert.match(a.logs.join('\n'), /Could not read the size of: mystery/);
+});
+
+test('setup: when no size can be read the default 9 GB stays, with a warning, and setup goes on', async () => {
+  const a = fakeAccount({ replies: withOthers({ photos: null }) });
+  const done = await runSetup(a.deps, parseArgs([]));
+  assert.equal(readLocalCap(a.state.local ?? ''), 9 * GB);
+  assert.match(a.logs.join('\n'), /Could not read the size of the other storage buckets/);
+  assert.match(done, /Shuttle server is ready/);
+});
+
+test('update: works the cap out again from the account, and keeps the last cap when the list cannot be read', async () => {
+  const lowered = renderLocalToml(TEMPLATE, { databaseId: DB_ID, bucketName: 'shuttle-videos', maxTotalBytes: 5 * GB });
+  const grew = fakeAccount({ local: lowered, replies: withOthers({ photos: '1 GB' }) });
+  await runUpdate(grew.deps, parseArgs(['--deploy-only']));
+  assert.equal(readLocalCap(grew.state.local ?? ''), 8 * GB, 'a bucket that shrank gives room back');
+
+  const broken = fakeAccount({ local: lowered, replies: { 'r2 bucket list': { code: 1, out: '✘ [ERROR] boom' } } });
+  const done = await runUpdate(broken.deps, parseArgs(['--deploy-only']));
+  assert.equal(readLocalCap(broken.state.local ?? ''), 5 * GB, 'the earlier, lower cap is kept');
+  assert.match(broken.logs.join('\n'), /stays at 5\.0 GB/);
+  assert.match(done, /updated/);
+});
+
+// ---- which account (issue #8) -----------------------------------------------------------------
+
+const A1 = { name: 'Personal', id: 'a'.repeat(32) };
+const A2 = { name: 'Work', id: 'b'.repeat(32) };
+const whoJson = (/** @type {{name:string,id:string}[]} */ accounts) => JSON.stringify({ loggedIn: true, authType: 'OAuth Token', email: 'me@example.com', accounts });
+
+test('account: one account is named and used', async () => {
+  /** @type {string[]} */ const lines = [];
+  const id = await pickAccount({ whoamiOut: whoJson([A1]), log: (l) => lines.push(l) });
+  assert.equal(id, A1.id);
+  assert.match(lines.join('\n'), /Cloudflare account: Personal/);
+});
+
+test('account: several accounts and nobody to ask stops and says to set CLOUDFLARE_ACCOUNT_ID', async () => {
+  await assert.rejects(
+    pickAccount({ whoamiOut: whoJson([A1, A2]), log: () => {} }),
+    (/** @type {Error} */ e) => /2 accounts/.test(e.message) && /CLOUDFLARE_ACCOUNT_ID/.test(e.message) && e.message.includes('Work') && e.message.includes(A2.id),
+  );
+});
+
+test('account: several accounts and a person at the terminal: asks by number, asks again on a bad answer', async () => {
+  const answers = ['9', 'x', '2'];
+  /** @type {string[]} */ const lines = [];
+  const id = await pickAccount({ whoamiOut: whoJson([A1, A2]), ask: async () => answers.shift() ?? '', log: (l) => lines.push(l) });
+  assert.equal(id, A2.id);
+  assert.match(lines.join('\n'), /1\. Personal/);
+  await assert.rejects(pickAccount({ whoamiOut: whoJson([A1, A2]), ask: async () => 'no', log: () => {} }), /No account chosen/);
+});
+
+test('account: CLOUDFLARE_ACCOUNT_ID picks one without a question; an id that is not yours is refused', async () => {
+  const id = await pickAccount({ whoamiOut: whoJson([A1, A2]), envId: A2.id.toUpperCase(), log: () => {} });
+  assert.equal(id, A2.id);
+  await assert.rejects(pickAccount({ whoamiOut: whoJson([A1, A2]), envId: 'c'.repeat(32), log: () => {} }), /not one of the accounts/);
+  await assert.rejects(pickAccount({ whoamiOut: whoJson([A1]), envId: 'nope', log: () => {} }), /32-character/);
+});
+
+test('account: a whoami that cannot be read leaves the choice to wrangler, with a note', async () => {
+  /** @type {string[]} */ const lines = [];
+  assert.equal(await pickAccount({ whoamiOut: 'something unexpected', log: (l) => lines.push(l) }), null);
+  assert.match(lines.join('\n'), /npx wrangler whoami/);
 });

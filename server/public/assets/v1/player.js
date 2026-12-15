@@ -28,6 +28,69 @@ export function clock(seconds) {
 }
 
 /**
+ * A codec string per container for `canPlayType`. The server stores only the container
+ * ("video/webm"), and the streamed live copy is H.264, so that is the codec to ask about.
+ */
+const H264_PROBES = {
+  'video/webm': 'video/webm; codecs="avc1.640028"',
+  'video/mp4': 'video/mp4; codecs="avc1.640028"',
+};
+
+/**
+ * Whether the browser is Chromium-based (Chrome, Edge, Brave, Opera, Samsung Internet). Every
+ * browser on an iPhone or iPad is WebKit underneath, whatever its name says.
+ * @param {string} userAgent
+ * @param {{ brand: string }[]} [brands] navigator.userAgentData.brands, when there is one
+ */
+export function isChromium(userAgent, brands) {
+  if (/iPhone|iPad|iPod/.test(userAgent)) return false;
+  if (Array.isArray(brands) && brands.some((b) => b && b.brand === 'Chromium')) return true;
+  return /\b(?:Chrome|Chromium)\/\d/.test(userAgent);
+}
+
+/**
+ * Whether to start the player or show "almost ready". While the served file is not the finished
+ * one it is the streamed H.264 copy, which a browser must be able to play: Safari and iPhone
+ * cannot play H.264 in WebM, and only Chromium plays it (even there seeking can fail,
+ * which `failurePlan` covers). A finished file always gets the player.
+ * @param {{ final: boolean, mediaType: string|null, canPlayType: (type: string) => string, chromium: boolean }} o
+ * @returns {'play'|'processing'}
+ */
+export function playbackPlan({ final, mediaType, canPlayType, chromium }) {
+  if (final || !mediaType) return 'play';
+  // Chromium plays H.264 in WebM (MediaRecorder writes it) but its canPlayType says '' for it, so
+  // for WebM only the browser decides; elsewhere the copy is unplayable.
+  if (mediaType === 'video/webm') return chromium ? 'play' : 'processing';
+  const probe = /** @type {Record<string, string>} */ (H264_PROBES)[mediaType];
+  if (!probe) return 'play';
+  return canPlayType(probe) === '' ? 'processing' : 'play';
+}
+
+/**
+ * What to show when the `<video>` reports an error: "almost ready" while a finished file is still
+ * coming (the page reloads and tries again), a plain message when this is the finished file.
+ * @param {boolean} final
+ * @returns {'processing'|'error'}
+ */
+export function failurePlan(final) {
+  return final ? 'error' : 'processing';
+}
+
+/** How many times "almost ready" reloads the page (every 15 s, so about 10 minutes) before it gives up. */
+export const RELOAD_LIMIT = 40;
+
+/**
+ * What "almost ready" does next. It reloads until `limit` reloads are used up; then a Chromium
+ * browser tries the streamed copy anyway (`try`), and any other browser gets the error card.
+ * @param {{ reloads: number, chromium: boolean, limit?: number }} o reloads: how many were done
+ * @returns {'reload'|'try'|'error'}
+ */
+export function reloadOutcome({ reloads, chromium, limit = RELOAD_LIMIT }) {
+  if (reloads < limit) return 'reload';
+  return chromium ? 'try' : 'error';
+}
+
+/**
  * What a screen reader says for the seek slider: "0:07 of 0:16".
  * @param {number} current seconds
  * @param {number} duration seconds, or 0 when not known yet
