@@ -353,6 +353,113 @@
   height: auto;
 }
 
+/* Sections, notes and what was said: the document parts of a step ---------------------------- */
+
+.v-print-only {
+  display: none;
+}
+
+/* A section heading sits between two step lists; the list after it carries on the numbering
+ * (counter-reset on the first list reaches its following siblings). */
+.n-steps.v-steps-cont {
+  counter-reset: none;
+}
+
+.v-section-title {
+  margin-top: var(--space-2);
+  font-size: var(--fs-body-lg);
+  line-height: var(--lh-body-lg);
+  font-weight: var(--fw-strong);
+  overflow-wrap: anywhere;
+}
+
+/* The author's tip: a callout under the picture */
+.v-step-note {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--accent-edge);
+  border-radius: var(--radius-xs);
+  background: var(--accent-tint-soft);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.v-note-label {
+  font-weight: var(--fw-strong);
+}
+
+/* What the author said at this step: quieter than the instruction */
+.v-step-said {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.v-said-label {
+  font-weight: var(--fw-strong);
+}
+
+/* "The video was removed": above the steps of a page that keeps only them */
+.v-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--accent-edge);
+  border-radius: var(--radius-lg);
+  background: var(--accent-tint-soft);
+}
+
+.v-notice .n-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent-text);
+}
+
+/* A transcript with no video: the times are text */
+.v-lines-static .n-tline:hover {
+  background: transparent;
+}
+
+.v-main-steps .v-panel + .v-panel {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+/* Chapters: a list under the player */
+.v-chapters {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.v-chapters-title {
+  padding: 0 var(--space-2);
+}
+
+.v-chapter-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+a.v-chapter {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+a.v-chapter[aria-current='time'] {
+  background: var(--accent-tint);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+a.v-chapter:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
+
+
 /* Screenshot dialog ------------------------------------------------------------------------ */
 
 .v-shot-dialog {
@@ -522,4 +629,184 @@
 /* The cards that stand in for a player that cannot play (shown by viewer.js, hidden until then). */
 .v-player-col > .v-state-card {
   margin: var(--space-6) auto;
+}
+
+/* Print (the browser's Print or "Save as PDF"): a clean document ------------------------------
+ * Light colors whatever the system theme (the values below are the light block of tokens.css;
+ * test/viewer-print.test.js fails when they drift), no player, tabs, buttons or dialog, the title,
+ * the goal, every step with its section heading, picture, note, what was said and page address, and
+ * the link at the end. A step never splits across two pages. */
+@media print {
+  @page {
+    margin: 14mm 12mm;
+  }
+
+  :root,
+  :host {
+    color-scheme: light;
+    --bg: #f6f5f2;
+    --surface: #ffffff;
+    --raised: #ffffff;
+    --sunken: #eeede8;
+    --text: #1a1b1e;
+    --muted: #5c5f66;
+    --line: #e3e2dd;
+    --outline: #85878e;
+    --hover: #efeee9;
+    --press: #e6e5df;
+    --skeleton: #ebeae5;
+    --ink: #1c1d20;
+    --on-ink: #f3f3f1;
+    --scrim: rgba(17, 18, 20, 0.45);
+    --success: #1d7a3e;
+    --success-bg: #e5f4ea;
+    --warn: #8f5500;
+    --warn-bg: #fdf1dc;
+    --danger: #c0262d;
+    --danger-bg: #fdeceb;
+    --danger-hover: #a51f26;
+    --on-danger: #ffffff;
+    --shadow-1: 0 0 0 1px rgba(26, 27, 30, 0.08), 0 1px 2px rgba(26, 27, 30, 0.08);
+    --shadow-2: 0 0 0 1px rgba(26, 27, 30, 0.08), 0 4px 12px rgba(26, 27, 30, 0.1);
+    --shadow-3: 0 0 0 1px rgba(26, 27, 30, 0.08), 0 16px 40px rgba(26, 27, 30, 0.18);
+    --accent-text: #2357c4;
+    --accent-text-hover: #1a4399;
+    --accent-edge: #2357c4;
+    --accent-tint: #e7efff;
+    --accent-tint-soft: #f2f6ff;
+    --focus: #2357c4;
+  }
+
+  html,
+  body {
+    background: #ffffff;
+    color: #1a1b1e;
+  }
+
+  .v-print-only {
+    display: revert;
+  }
+
+  /* Nothing to press or play on paper */
+  .v-actions,
+  .v-player-col,
+  .v-tabs,
+  .v-steps-actions,
+  .v-step-time,
+  .v-step-nopic,
+  .v-notice,
+  .v-search,
+  .v-main-video [data-panel='transcript'],
+  .v-shot-dialog {
+    display: none !important;
+  }
+
+  .v-page {
+    display: block;
+    max-width: none;
+    padding: 0;
+  }
+
+  .v-head {
+    margin-bottom: var(--space-4);
+  }
+
+  .v-title {
+    font-size: 24px;
+    line-height: 32px;
+  }
+
+  .v-goal {
+    margin-top: var(--space-2);
+  }
+
+  /* The side panel is just the steps now */
+  .v-main-video {
+    display: block;
+  }
+
+  .v-side,
+  .v-side:has(> .v-tabs:not([hidden])) {
+    position: static !important;
+    max-height: none !important;
+    border: 0;
+    background: transparent;
+  }
+
+  .v-panel,
+  .v-side:has(> .v-tabs:not([hidden])) > .v-panel {
+    display: block;
+    overflow: visible !important;
+    padding: 0;
+  }
+
+  /* The steps print even when the Transcript tab is the one open (the hidden attribute alone would hide them) */
+  .v-panel[data-panel='steps'] {
+    display: block !important;
+  }
+
+  .v-panel-title {
+    margin-bottom: var(--space-3);
+  }
+
+  /* Rows of cards would split across pages in some browsers' grid printing: plain blocks instead */
+  .n-steps {
+    display: block;
+  }
+
+  .n-step {
+    margin-bottom: var(--space-3);
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none;
+  }
+
+  .n-step::before {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* A section heading stays with the step after it */
+  .v-section-title {
+    margin-top: var(--space-4);
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .n-tline {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* A picture is never wider than the page or taller than about half of it, so a step fits one page */
+  .n-step-shot,
+  .v-main-steps .n-step-shot {
+    display: block;
+    aspect-ratio: auto;
+  }
+
+  .v-shot img,
+  .v-main-steps .v-shot img {
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: 110mm;
+    object-fit: contain;
+    object-position: top left;
+    background: transparent;
+  }
+
+  .v-step-note {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .v-foot {
+    margin-top: var(--space-6);
+    break-inside: avoid;
+  }
+
+  .v-foot-link {
+    overflow-wrap: anywhere;
+  }
 }

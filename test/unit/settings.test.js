@@ -58,6 +58,8 @@ test('the defaults are the values of section 16.4', () => {
     hideEmails: true,
     hideWords: [],
     allSitesAsked: false,
+    lastKind: 'video',
+    stepsHintSeen: false,
     screenBubble: { corner: 'bottom-left', size: 'M' },
   });
   assert.ok(Object.isFrozen(DEFAULT_SETTINGS));
@@ -99,6 +101,8 @@ test('normalizeSettings keeps valid values and is idempotent', () => {
     hideEmails: false,
     hideWords: ['acme', 'project x'],
     allSitesAsked: true,
+    lastKind: 'steps',
+    stepsHintSeen: true,
     screenBubble: { corner: 'top-right', size: 'S' },
   };
   assert.deepEqual(normalizeSettings(raw), raw);
@@ -179,19 +183,28 @@ test('toRecOptions: camera-only always has the camera on', () => {
   assert.ok(isRecOptions(options));
 });
 
-test('toRecOptions: capture steps only has no source, camera, microphone or countdown', () => {
+test('toRecOptions: capture steps only has no source, camera, tab audio or countdown; the microphone is the narration', () => {
   const options = toRecOptions(normalizeSettings({ cameraDeviceId: 'c', micDeviceId: 'm' }), 'steps');
   assert.deepEqual(options, {
     kind: 'steps',
     source: null,
     camera: false,
     cameraDeviceId: null,
-    mic: false,
-    micDeviceId: null,
+    mic: true,
+    micDeviceId: 'm',
     tabAudio: false,
     captureSteps: true,
     quality: 'high',
     countdown: false,
   });
   assert.ok(isRecOptions(options));
+  assert.equal(toRecOptions(normalizeSettings({ micOn: false }), 'steps').mic, false, 'Narrate off: no microphone');
+});
+
+test('normalizeSettings: lastKind and stepsHintSeen default to video and false, bad values too', () => {
+  assert.equal(normalizeSettings({}).lastKind, 'video');
+  assert.equal(normalizeSettings({}).stepsHintSeen, false);
+  assert.equal(normalizeSettings({ lastKind: 'camera', stepsHintSeen: 'yes' }).lastKind, 'video');
+  assert.equal(normalizeSettings({ lastKind: 'camera', stepsHintSeen: 'yes' }).stepsHintSeen, false);
+  assert.equal(normalizeSettings({ lastKind: 'steps' }).lastKind, 'steps');
 });

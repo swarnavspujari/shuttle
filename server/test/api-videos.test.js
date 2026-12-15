@@ -8,7 +8,7 @@ import {
 const INFO_KEYS = [
   'id', 'slug', 'link', 'kind', 'title', 'status', 'mimeType', 'bytes', 'durationMs', 'width', 'height',
   'hasPoster', 'hasTranscript', 'hasPattern', 'stepCount', 'hasPassword', 'expiresAt', 'allowDownload',
-  'revoked', 'viewCount', 'createdAt', 'updatedAt',
+  'revoked', 'keepMedia', 'mediaRemovedAt', 'viewCount', 'createdAt', 'updatedAt',
 ].sort();
 
 test('POST /api/videos with media → 201 { video: VideoInfo, upload }', async () => {
@@ -168,7 +168,7 @@ test('GET /api/me reports usage, AI budget and limits', async () => {
   await readyVideo(env, {}, 5000);
   const me = await (await call(env, 'GET', '/api/me')).json();
   assert.equal(me.apiVersion, 1);
-  assert.deepEqual(me.usage, { bytes: 5000, videos: 1, capBytes: 9_000_000_000, maxVideoBytes: 4_000_000_000 });
+  assert.deepEqual(me.usage, { bytes: 5000, videos: 1, capBytes: 9_000_000_000, maxVideoBytes: 4_000_000_000, freeableBytes: 0 });
   assert.equal(me.ai.secondsToday, 0);
   assert.equal(me.ai.dailySeconds, 12600);
   assert.match(me.ai.resetAt, /T00:00:00\.000Z$/);

@@ -50,6 +50,7 @@ no remote code, no web fonts; `fetch` only in `src/net/**`; WCAG 2.2 AA.
 | `src/page/host.js` | content script (classic, isolated world, top frame) | B3 | closed shadow root host for frames, drag/resize |
 | `src/page/steps.js` | content script (classic loader + dynamic `import()`, all frames) | B3 | click/type/navigate capture |
 | `src/page/steps-core.js` | ES module (web-accessible) | B3 | DOM side of step capture (target info, candidates, match counts) |
+| `src/page/check.js` | content script (classic, isolated world, injected on demand into every frame of the checked tab) | replay | page side of "Check steps": counts what each selector matches, outlines the found element; never acts on the page (5.5) |
 | `src/page/frames/countdown.html/.js` | extension iframe | B3 | countdown |
 | `src/page/frames/pill.html/.js` | extension iframe | B3 | control pill |
 | `src/page/frames/bubble.html/.js` | extension iframe | B3 | camera bubble |
@@ -63,6 +64,8 @@ no remote code, no web fonts; `fetch` only in `src/net/**`; WCAG 2.2 AA.
 | `src/ui/*.css`, `icons/*.svg` | design system | design-system agent | tokens and components named in screens.md 0.2/0.3 |
 | `src/review/**` | extension page | B5 | review page (player, trim, transcript, steps editor, link sheet) |
 | `src/library/**` | extension page | B5 | library |
+| `src/lib/replay-export.js`, `src/lib/replay-check.js` | pure ES modules | replay | Playwright and Recorder exports; address matching, the step check's request, result and report (pattern-format 6) |
+| `src/review/check-panel.js`, `check-panel.css` | review page | replay | the Replay strip (Check steps, Export) and the check panel |
 | `src/lib/**` | pure ES modules | B6 | section 16.6; no `chrome.*`, no DOM, no `Date.now()` without injection |
 | `src/net/api.js`, `src/net/server-config.js` | module | B6 | the only `fetch` (section 16.7) |
 | `vendor/mediabunny.js` | vendored ESM | B2 | pinned version, SHA-256 in `vendor/CHECKSUMS`; NOTICE.md entry (MPL-2.0) |
@@ -195,7 +198,9 @@ Badge title (`setTitle`): "Shuttle: recording", "Shuttle: paused", "Shuttle: cap
 | tab | popup Record or command | SW: `chrome.tabCapture.getMediaStreamId({ targetTabId })` | page frame | page pill + bubble |
 | screen | popup Record (opens the control window `recorder.html?source=screen`, which calls the picker on load: no extra click) | recorder window: `chrome.desktopCapture.chooseDesktopMedia(['screen','window','tab','audio'])`; it then calls `recordScreenHere({ options, streamId })`, which sends `sw/rec-start` (`streamId: null`; the SW only mints the ids and sends no `off/rec-begin`) and records in the window | control window | control window; camera drawn into the video by the compositor (4.1), in the window |
 | camera | popup Record | none (offscreen `getUserMedia` camera) | control window | control window |
-| steps-only | popup "Capture steps only" | none | none | page pill (steps variant) |
+| steps-only | popup "Capture steps only" (or Record, when the popup is on Steps only) | none | none | page pill (steps variant; with a microphone, also its mute button) |
+
+Steps-only with narration (`options.mic` true): the offscreen document opens the microphone (`acquireNarration` in `media.js`) for the transcript only. No video, no `MediaRecorder` and no audio file are made. Narration needs a server (without one `getApi()` is null, the mic is not opened and `RecState.micOn` stays false); a mic that cannot be opened leaves the capture without narration, and one that is unplugged mid-capture ends the narration cleanly (the parts so far are kept, `warnings` gets `mic-lost`). Only the popup's Steps only view (its Narrate switch) asks for `mic: true`; the quick "Capture steps only" button of the video view sends `mic: false`. A Cancel or Discard while the streams are still opening closes them again (no mic indicator left on).
 
 ### 3.6 All-pages access in tab mode (optional `<all_urls>`)
 `activeTab` access ends when the recorded tab navigates to another origin, and with it the in-page
@@ -206,7 +211,9 @@ camera bubble, the pill and step capture. Rule:
    `chrome.permissions.request({ origins: ['<all_urls>'] })` from that click, then starts; "Not now"
    starts without it. Either way `allSitesAsked` becomes true and the popup never asks again. Options
    has a switch "Keep camera and controls on every page" that requests or removes it later
-   (`chrome.permissions.remove`).
+   (`chrome.permissions.remove`). Turning it off also removes the per-site optional host grants
+   Shuttle holds (the ones "Check steps" was given for a Pattern's own sites; `siteGrantsToRemove` in
+   `src/options/options-model.js`), never the connected server's address.
 2. **Granted.** The SW listens to `tabs.onUpdated` (`status: 'complete'`) for the recorded tab and, on
    every navigation, injects `host.js` (top frame) and, when capturing steps, `steps.js` (all frames),
    then sends `page/ui-mount` and `page/steps-start` again. Same-document navigations need nothing.
@@ -242,10 +249,20 @@ camera bubble, the pill and step capture. Rule:
   writes one fragment per key-frame interval and only whole fragments reach the disk, so a crash
   loses about 2 s; with 10 s nothing is on disk for the first 10 s). Measured in Chrome 158 on a
   scripted 1080p30 screen: 7.1 to 7.4 MB per minute (was 15.2 with MP4, 5 Mbps, 1 s key frames).
+- Levers measured and rejected for 0.3.0 (`bench/REPORT.md`, pinned Chromium 158, a 60 s 1080p SOP
+  fixture with 20 s of still screen, 2 runs each; baseline high 2.97 MiB/min, mean luma SSIM 0.961
+  and p5 0.936 against an 8 Mbps reference, standard 2.00 MiB/min): `contentHint` `detail` or
+  `text`, `videoBitrateMode: 'variable'` and `maxFrameRate` 20 or 15 change the size by less than
+  the 3% run-to-run spread, because the encoder spends only about 0.4 Mbps on mostly still screens
+  (far under the cap). A 20 or 15 fps cap lowers Chrome CPU by about 15% but costs 0.004 to 0.007
+  mean SSIM and 0.015 to 0.037 p5. A 600 kbps cap saves 25% of the size but costs 0.016 mean and 0.04
+  p5 SSIM. So the parameters above stand. Not measured: a Windows hardware encoder.
 - Transcript segments: 16 kHz mono 16-bit PCM WAV files of about 30 s (4.2). Not made when there is
-  no audio track or no server.
+  no audio track or no server. A steps-only capture with the mic on ("Narrate") makes them too, from
+  the mic alone (`acquireNarration`: `getUserMedia` as above → mic gain → level meter and tap; no
+  `MediaRecorder`, no video constraints, nothing recorded to a file).
 - Silence watch: an `AnalyserNode` on the mic; if the mic RMS stays under -50 dBFS for the whole
-  recording, the video record gets `warnings: ['mic-silent']` (review notice).
+  recording, the video record gets `warnings: ['mic-silent']` (review notice). The same for narrated steps.
 - Track `ended` on the video track → stop with reason `source-ended` (screen) or `tab-closed` (tab,
   confirmed by `tabs.onRemoved` via SW `off/command { command: 'stop', reason }`).
 - Disk: `navigator.storage.estimate()` every 30 s; free = quota - usage; < 300 MB → stop `disk-low`.
@@ -282,6 +299,10 @@ document is never visible).
   writes a 44-byte RIFF header + data (about 960 KB per 30 s). It is stored as `audio/{n}.wav` with
   `startMs` (active clock at its first sample) and `durationMs`, and a `transcribe:{n}` job is queued.
 - No gap between segments: the sample stream is cut, not restarted.
+- Steps-only with narration: the same tap and segments, fed by the mic alone. `startMs` is the active
+  clock (paused time excluded), the clock of the steps' `timestampMs`, so cue times line up with the
+  steps. A WAV part costs 32 KB per second, so for a narrated steps capture the parts are most of the
+  bytes sent (the server keeps only their JSON). Without a server no segments are made.
 
 ---
 
@@ -312,12 +333,14 @@ document is never visible).
 | `sw/progress` | offscreen → SW | `videoId: string, progress: JobProgress\|null` | `{}` |
 | `sw/step-event` | content (steps.js) → SW | `sessionId: string, event: StepEvent` | `{ accepted: boolean }` |
 | `sw/step-preshot` | content (steps.js, top frame) → SW | `sessionId, rects: Rect[]` (≤ 500: the top page's blur worked out now), `uiRects: Rect[]` (≤ 4: Shuttle's frames, hidden now but maybe not yet painted hidden), `viewport` | `{}`. Sent at `pointerdown` and at Enter in a text field, before the step: the SW takes the picture at once and gives it to the next step of that page within 1 s (a click or Enter that opens another page leaves no time to take it later). Kept only when the page that asked is still there after the picture, or the page that replaced it had not painted yet. |
+| `sw/check-step` | review → SW | `tabId: number, step: CheckStep, highlight: boolean` (5.5) | `{ result: CheckResult }`. Errors: `E_TAB_CLOSED`, `E_PERMISSION_REFUSED` (no access to the page), `E_RESTRICTED_PAGE`. |
 | `sw/inject-ui` | popup → SW | `tabId: number` | `{ injected: boolean }` |
 | `sw/focus-recording` | popup → SW | none | `{}` |
 | `sw/ensure-offscreen` | popup, review, library, recorder → SW | none | `{}` |
 | `sw/offscreen-idle` | offscreen → SW | none | `{ closed: boolean }` |
 | `sw/lifecycle` | offscreen → SW | `event: 'jobs-pending'\|'jobs-done'` | `{}` |
-| `sw/kick` | review, library, popup, setup, recorder → SW | `videoId: string\|null` | the reply of `off/kick`. The SW opens the offscreen document first (and again, at most twice, when nobody answered because it closed meanwhile), then sends `off/kick`. Pages never message the offscreen document for jobs. |
+| `sw/kick` | review, library, popup, setup, recorder, options → SW | `videoId: string\|null` | the reply of `off/kick`. The SW opens the offscreen document first (and again, at most twice, when nobody answered because it closed meanwhile), then sends `off/kick`. Pages never message the offscreen document for jobs. |
+| `sw/hide-changed` | options → SW | none | as `sw/kick`, for `off/hide-changed` |
 | `sw/retry` | review → SW | `videoId, job: JobType` | as `sw/kick`, for `off/retry` |
 | `sw/delete-video` | review, library, popup → SW | `videoId` | as `sw/kick`, for `off/delete-video` |
 | `sw/send` | review, library → SW | `videoId, cancel: boolean` | as `sw/kick`, for `off/send` |
@@ -330,6 +353,7 @@ document is never visible).
 | `off/bubble-layout` | recorder → offscreen | `sessionId, corner: 'top-left'\|'top-right'\|'bottom-left'\|'bottom-right', size: 'S'\|'M'\|'L', hidden: boolean` | `{}` (screen mode only; `E_NOT_RECORDING` otherwise) |
 | `off/step-add` | SW → offscreen | `sessionId, event: StepEvent, screenshot: string\|null, reuseLast: boolean` | `{ index: number }` (`-1` when merged/dropped) |
 | `off/kick` | SW → offscreen (from `sw/kick`) | `videoId: string\|null` (null = all) | `{}` |
+| `off/hide-changed` | SW → offscreen (from `sw/hide-changed`) | none | `{}`: queues `publish` for each video whose Pattern was sent with other "hide" settings (`remote.sentRedaction`); touches no render and no failed job |
 | `off/retry` | SW → offscreen (from `sw/retry`) | `videoId, job: JobType` | `{}` |
 | `off/delete-video` | SW → offscreen (from `sw/delete-video`) | `videoId` | `{}` |
 | `off/send` | SW → offscreen (from `sw/send`) | `videoId, cancel: boolean` | `{}`. "Send link" (`cancel: false`): queues `create-remote` for a video with no `remote`, and wakes the video's stuck jobs (waiting, or backing off) so they run now; it is also the review page's and library's "Try again" for a send. `cancel: true` (9.6, "Cancel"). `E_ALREADY_RECORDING` while the video is recorded. Safe to repeat. |
@@ -420,6 +444,11 @@ from a non-active tab (screen mode), drops events while `rec.state !== 'recordin
 the event 1.5 s after `load`. The offscreen `step-store.js` ranks selectors, writes the instruction,
 merges (pattern-format 2), renders the image, stores the step, bumps `stepCount`.
 
+### 5.5 Check steps (review → SW → page)
+Find only (pattern-format 6.3). `CheckStep` = `{ urlPattern: string, frame: string[]|null, role: string|null, name: string|null, selectors: Selector[] }` (the step's `page.urlPattern`, the address of each frame above its target, its target's role and name, and at most five ranked selectors, validated like `SelectorCandidate`). `CheckResult` = `{ status: 'ok'|'page-mismatch'|'missing'|'ambiguous', rank: number|null, kind: string|null, matches: number }` (`rank` is the 1-based position of the selector that matched).
+
+The SW takes the tab (`E_TAB_CLOSED` if gone), needs its address (`E_PERMISSION_REFUSED` when the browser leaves it out, because the extension has no access to the site; the panel asks for the optional `<all_urls>` from a click, 3.6), answers `page-mismatch` when the address does not fit `urlPattern` (`urlMatches` in `src/lib/replay-check.js`), then injects `src/page/check.js` into every frame (`chrome.scripting.executeScript`, isolated world, `files`) and calls `shuttleCheckRun({ op: 'find', ... })` in each (`func`; no message listener in the page). Each frame answers `{ href, depth, counts[] }`; `combineFindings` picks the frame at the recorded depth (and address), then the first selector with exactly one match (`ok`), else the first with several (`ambiguous`), else `missing`. With `highlight`, an `ok` result is followed by `op: 'highlight'` in that frame: a temporary outline, drawn only when the element is already in view (otherwise `result.offscreen` is true and the panel says so; the page is never scrolled). The page script never clicks, types, focuses, scrolls or submits, writes nothing to the page's own elements and sends nothing. The one thing it adds is the outline: a single element with a closed shadow root, removed by the script after 2.5 s, on scroll or on leaving the page. A step with a target but no usable selector is `missing`; with no target it is `ok` by its address. If `executeScript` fails, the reply is `E_PERMISSION_REFUSED` only when `permissions.contains` says the step's site is not allowed; otherwise it is `E_INTERNAL` (passing: the panel stays on the step and looks again). A tab whose address is hidden while the step's site is allowed is on another site: `page-mismatch`. The panel asks for access to the Pattern's sites only (`origins` and frame addresses, as match patterns inside the optional `<all_urls>`).
+
 ---
 
 ## 6. Errors
@@ -450,7 +479,7 @@ from screens.md 13 by `code`, not `message`.
 | `E_ALREADY_RECORDING` | SW | a session exists |
 | `E_NOT_RECORDING` | offscreen | command without session / wrong `sessionId` |
 | `E_TAB_CLOSED`, `E_SOURCE_ENDED`, `E_TOO_LONG`, `E_DISK_LOW` | offscreen | stop reasons surfaced to review |
-| `E_PERMISSION_REFUSED` | popup, setup | `chrome.permissions.request` returned false |
+| `E_PERMISSION_REFUSED` | popup, setup, SW (`sw/check-step`) | `chrome.permissions.request` returned false; or the extension has no access to the page it was asked to check |
 | `E_NOT_FOUND` | store | no such video locally |
 | `E_PREPARE_FAILED` | prepare.js | tidy or edit rendering failed |
 | `E_SERVER_UNREACHABLE` | net | network error, timeout, 5xx after retries |
@@ -489,7 +518,7 @@ from screens.md 13 by `code`, not `message`.
 ### 7.1 `chrome.storage.local`
 | Key | Type | Writer | Notes |
 |---|---|---|---|
-| `settings` | `Settings` (16.4) | popup, options | validated by `normalizeSettings` |
+| `settings` | `Settings` (16.4) | popup, options | validated by `normalizeSettings`. The popup also writes `lastKind` (the kind it preselects: `video` on first run, then the last one started or picked) and `stepsHintSeen` (the one-time "Steps + narration use about a tenth of the storage of a video" hint, closed with "Got it" or ended by the first steps capture) |
 | `bubble` | `{ x: number, y: number, size: 'S'\|'M'\|'L' }` | host.js | position in viewport px from bottom-left |
 | `server` | `{ origin: string, connectedAt: number } \| null` | setup | `origin` normalized, no trailing slash |
 
@@ -533,7 +562,7 @@ SW at start and used as the server id). `stepId` = `'s_' + base64url(8 bytes)` t
 | `parts` | `[videoId, uploadId, n]` | `[videoId, uploadId]` | `{ videoId, uploadId, n, etag, size }` |
 | `jobs` | `id` (`${videoId}:${type}` or `${videoId}:transcribe:${n}`) | `state`, `videoId` | `Job` |
 | `pending` | auto-increment | `videoId` | `{ videoId, patch: VideoPatch, at }` (link settings changed while offline) |
-| `secrets` | `name` | — | `{ name: 'ownerKey', value: string }` (only entry in v0.1) |
+| `secrets` | `name` | — | `{ name: 'ownerKey', value: string }` (v0.1); `{ name: 'hideWords', value: string[] }`; `{ name: 'hideEmails', value: boolean }` (a copy of the "hide emails" setting for the offscreen document, which has no `chrome.storage`; it hides spoken private values in `said`, 9.5; missing means hide) |
 
 ```js
 /** @typedef {Object} VideoRecord
@@ -546,7 +575,7 @@ SW at start and used as the server id). `stepId` = `'s_' + base64url(8 bytes)` t
  * @property {'recording'|'recovered'|'ready'|'failed'} state  'recording' while live; 'recovered' after crash recovery;
  *                                                     'failed' when nothing could be saved (empty or unreadable file)
  * @property {StopReason|null} stopReason
- * @property {string[]} warnings                         e.g. 'mic-silent'
+ * @property {string[]} warnings                         e.g. 'mic-silent', 'mic-lost'
  * @property {string|null} mimeType                      container of original.*
  * @property {'video/mp4'|'video/webm'|null} [finalMimeType]  container of final.* (missing: as original)
  * @property {number} durationMs                         original active duration
@@ -570,6 +599,10 @@ SW at start and used as the server id). `stepId` = `'s_' + base64url(8 bytes)` t
  * @property {number} order            float for cheap reorder; renumbered to 1..n on save
  * @property {string|null} shotFile    '<stepId>.webp' in OPFS steps/
  * @property {boolean} deleted         soft delete for the 8 s undo, purged after
+ * @property {string|null} [note]       author's tip or warning (pattern-format 1.2), 1-500 chars; missing = null
+ * @property {string|null} [section]    heading that starts a section at this step, 1-80 chars; missing = null
+ *   `note` and `section` are additive (no IndexedDB version bump). Changing either bumps `patternVersion`
+ *   (the review page's `onChanged`), so `publish` sends the Pattern again.
  */
 /** @typedef {Object} SegmentRecord
  * @property {string} videoId @property {number} n @property {number} startMs @property {number} durationMs
@@ -639,6 +672,14 @@ plays `final.*` while it has no edits, `preview.mp4` (9.4) when it has, and swit
 viewer 12.6), `false` for a plain tidy. The server deletes the previous media object on complete.
 `remote.sentEditsVersion = finalEditsVersion` on success.
 
+A video whose server media was removed (`VideoInfo.mediaRemovedAt` set, retention 10.8) stays
+removed: `send-final` first reads `getVideo` and, when `mediaRemovedAt` is set, sends nothing (no
+upload, not even a hiding one), sets `remote.sentEditsVersion = finalEditsVersion` and clears
+`remote.hide`; the edit stays on this computer. The review page does the same at the first trim or
+cut (no hiding upload, `remote.hide` cleared) and says once per video (`removedNoticeShown`): "The video
+was removed from your server to save space. Your edits stay on this computer; steps and notes still
+update the link." `publish` still runs, so step changes reach the link.
+
 Trimming a video that already has a link (T-15): at the first change that removes anything, the
 review page records `remote.hide = { uploadId, minVersion: editsVersion + 1 }` and, when the server
 says `ready`, opens an upload with `hidePrevious: true` at once (the link shows "almost ready").
@@ -648,7 +689,9 @@ opens it as soon as a copy is served (after `finish-live`, `create-remote` and `
 `hide` is set, and clears it. Undoing every edit aborts the hiding upload. The page says once per
 video (`cutNoticeShown`) that people who opened the link before may have seen the whole video.
 `publish` leaves out steps inside trimmed or cut parts (`keptSteps`), re-sends the Pattern when the
-edits change, and deletes step pictures, `pattern.*`, `ai.md` and `poster.webp` that no longer
+edits change or when the narration attached to the steps changes (`remote.sentTranscript` = cue count and
+the last cue's end, so a transcript that arrives after the Pattern was sent reaches `pattern.json` and
+`pattern.md` as `said`; the pictures are not sent again for that), and deletes step pictures, `pattern.*`, `ai.md` and `poster.webp` that no longer
 belong. A step deleted in the review page is removed from IndexedDB and OPFS after its 8 s undo
 time (or when the next review page opens).
 
@@ -683,6 +726,25 @@ copy of each video's bytes in R2 operations and upload bandwidth; no extra stora
   (cue times already in original time) → delete the audio file.
 - `stitch` (after all segments are done, and after every render): `stitchSegments()` →
   `mapTranscript(…, edits)` → `PUT files/transcript.json` and `PUT files/captions.vtt` (from `toVtt()`).
+- Narration in the Pattern: `buildPattern` gets the edited transcript and attaches each cue to a step
+  (`attachNarration`, pattern-format 1.2), hidden like a typed value with the user's settings
+  (`db.getHideEmails()`, `db.getHideWords()` in the offscreen document); notes and section headings are
+  hidden the same way. `publish` therefore sends `pattern.json` and `pattern.md` again after `stitch`
+  when the transcript is new or changed, and when the hide settings changed (`remote.sentRedaction`, a
+  fingerprint; `src/lib/publish-plan.js`; the options page sends `sw/hide-changed` when they are saved:
+  it queues `publish` only for Patterns whose fingerprint differs, and never aborts or re-queues a
+  render or retries a failed job; the update migration (`migrateSettings`, `runtime.onInstalled` with
+  reason `update`) writes the `hideEmails` copy so an upgraded install uses its real setting at once); pictures are sent again only when the steps changed. `ai.md` lists in `## Transcript`
+  the cues that no step holds in full.
+- Steps-only with narration (`kind: 'steps'`, mic on, server set up): the same jobs. The server accepts
+  `POST segments/{n}` and the transcript files for a steps video. `durationMs` of the record (the
+  active time) bounds the cues. A capture whose server could not be reached at the start queues
+  `create-remote` at Stop (when it has segments), which creates the video, queues the
+  unfinished `transcribe` jobs and `stitch`, then `publish`. After a crash, `recover` keeps the closed
+  parts, sets `durationMs` to the end of the last one, queues `transcribe` for every part that is not
+  done (a part stored just before the crash may not have had its job queued; the same for the parts of
+  a recovered video) and queues `stitch` (or `create-remote` when there is no server video yet).
+- `stop` queues `stitch` when the recording has parts and a server video (a last part can finish before the state says `ready`, for example Stop while paused); `stitch` does nothing until every part is done, and the last `transcribe` queues it again.
 - `E_AI_LIMIT`: job state `waiting`, `runAfter = retryAt`; `progress.transcript.state = 'limit'`.
 
 ### 9.6 Job queue (`src/offscreen/jobs.js`)
@@ -778,7 +840,7 @@ simple = { limit = 300, period = 60 }
 crons = ["17 3 * * *"]
 
 [vars]
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 MAX_TOTAL_BYTES = "9000000000"      # the default; setup lowers it in wrangler.local.toml when other buckets share the free 10 GB
 MAX_VIDEO_BYTES = "4000000000"
 AI_DAILY_SECONDS = "12600"          # 210 min of the ~214 free Whisper minutes a day
@@ -803,21 +865,28 @@ PASSWORD_ITERATIONS = "600000"      # client-side PBKDF2 the gate page and the e
   "mimeType": "video/mp4", "bytes": 0, "durationMs": 0, "width": 0, "height": 0,
   "hasPoster": false, "hasTranscript": false, "hasPattern": false, "stepCount": 0,
   "hasPassword": false, "expiresAt": null, "allowDownload": false, "revoked": false,
+  "keepMedia": false, "mediaRemovedAt": null,
   "viewCount": 0, "createdAt": "…", "updatedAt": "…"
 }
 ```
-  `link` uses the request's own origin. `status`: `recording` = no complete media yet; `processing` = an
+  `keepMedia` and `mediaRemovedAt` (iso or null) were added with the retention rule (10.8); a 0.2 server
+  does not send them, and the extension then hides the pin and the "Video removed" badge. After the rule
+  removed the media: `bytes` is 0, `status` stays `ready`, `mimeType`/`durationMs`/`width`/`height` keep
+  their values, and `mediaRemovedAt` is the time it was removed. `link` uses the request's own origin. `status`: `recording` = no complete media yet; `processing` = an
   open upload with `hidePrevious`, or a `steps` video without `pattern.json`; `ready` otherwise.
 
 ### 10.3 Owner endpoints
 | Method, path | Request | Success | Errors |
 |---|---|---|---|
-| `GET /api/health` (no auth, no Origin check) | — | 200 `{ "name": "shuttle", "version": "0.2.0", "apiVersion": 1 }` | — |
-| `GET /api/me` | — | 200 `{ "apiVersion": 1, "usage": { "bytes", "videos", "capBytes", "maxVideoBytes" }, "ai": { "secondsToday", "dailySeconds", "resetAt" }, "limits": { "partSize": 8388608, "maxDurationMs": 7200000 } }` | 401, 429 |
+| `GET /api/health` (no auth, no Origin check) | — | 200 `{ "name": "shuttle", "version": "0.3.0", "apiVersion": 1 }` | — |
+| `GET /api/me` | — | 200 `{ "apiVersion": 1, "usage": { "bytes", "videos", "capBytes", "maxVideoBytes", "freeableBytes" }, "ai": { "secondsToday", "dailySeconds", "resetAt" }, "limits": { "partSize": 8388608, "maxDurationMs": 7200000 } }` | 401, 429 |
 | `POST /api/videos` | `{ "id": "v_…", "title": string 1–120, "kind": "video"\|"steps", "media": { "mimeType": "video/mp4"\|"video/webm" } \| null, "link": { "password": LinkKey\|null, "expiresAt": iso\|null, "allowDownload": bool } }` (`LinkKey` in 13.2) | 201 `{ "video": VideoInfo, "upload": { "uploadId", "partSize" } \| null }` (`upload` when `media` given) | 400, 409 (id exists: body has `video`), 507 |
 | `GET /api/videos?cursor={c}&limit={1–100, default 50}` | — | 200 `{ "videos": VideoInfo[], "nextCursor": string\|null }` newest first; cursor = opaque base64url of `created_at,id` | 400 |
 | `GET /api/videos/{id}` | — | 200 `VideoInfo` | 404 |
-| `PATCH /api/videos/{id}` | any of `{ "title", "password": LinkKey\|null, "expiresAt": iso in (now, now+10y]\|null, "allowDownload": bool }`; at least one key; unknown keys → 400 | 200 `VideoInfo`. Password set/removed bumps `password_version` | 400, 404 |
+| `PATCH /api/videos/{id}` | any of `{ "title", "password": LinkKey\|null, "expiresAt": iso in (now, now+10y]\|null, "allowDownload": bool, "keepMedia": bool }`; at least one key; unknown keys → 400 | 200 `VideoInfo`. Password set/removed bumps `password_version` | 400, 404 |
+| `GET /api/settings` | — | 200 `{ "removeMediaAfterDays": null\|30\|90\|365 }` (null = never, the default). A 0.2 server answers 404: the extension hides the setting | 401 (404 on a 0.2 server) |
+| `PATCH /api/settings` | `{ "removeMediaAfterDays": null\|30\|90\|365 }` (the key is required; any other value or key → 400) | 200 same shape | 400, 401 |
+| `GET /api/settings/preview?days={30\|90\|365}` | — | 200 `{ "removeMediaAfterDays": n, "videos": n, "bytes": n }`: what that rule would remove now (10.8); changes nothing. Used for "Would remove N videos, X GB" and the confirmation | 400, 401 |
 | `POST /api/videos/{id}/revoke` | — | 200 `VideoInfo` (`revoked: true`) | 404 |
 | `POST /api/videos/{id}/link` | — | 200 `VideoInfo` with a new slug; old slug moved to `retired_slugs`; `revoked: false` | 404 |
 | `DELETE /api/videos/{id}` | — | 204. Aborts open uploads, deletes every R2 object under `videos/{id}/`, all rows (cascade) and its `retired_slugs` | 404 |
@@ -832,7 +901,7 @@ The server sets `Content-Type` from this table, never from the request (a mismat
 | `poster.webp` | `image/webp` | 512 KiB | RIFF/WEBP magic bytes |
 | `captions.vtt` | `text/vtt` | 2 MiB | UTF-8, starts with `WEBVTT` |
 | `transcript.json` | `application/json` | 4 MiB | `{ version: 1, language: string ≤ 16, durationMs: int, cues: [{ startMs, endMs, text ≤ 2000 }] ≤ 20 000 }` |
-| `pattern.json` | `application/json` | 2 MiB | `schema === "shuttle.pattern"`, `schemaVersion === 1`, `steps` array ≤ 300, each `instruction` string ≤ 300, `screenshot` null or `^steps/step-\d{2,3}\.webp$`; sets `step_count`, `has_pattern` |
+| `pattern.json` | `application/json` | 2 MiB | `schema === "shuttle.pattern"`, `schemaVersion === 1`, `steps` array ≤ 300, each `instruction` string ≤ 300, `screenshot` null or `^steps/step-\d{2,3}\.webp$`, and the optional `section` (≤ 80), `note` (≤ 500) and `said` (≤ 600) each null, missing or a non-empty string of at most that many characters (other keys are ignored); sets `step_count`, `has_pattern` |
 | `pattern.md` | `text/markdown` | 1 MiB | UTF-8 |
 | `ai.md` | `text/markdown` | 2 MiB | UTF-8 |
 | `steps/step-{nn}.webp` (`^steps/step-\d{2,3}\.webp$`) | `image/webp` | 1 MiB | magic bytes |
@@ -874,13 +943,17 @@ Common gate for every `/v/{slug}…` route, in order:
 5. Password set and no valid unlock cookie (13.3) → HTML route: gate page (200); sub-resource: 401
    with empty body.
 6. `status !== 'ready'` → HTML route: "almost ready" page (200); sub-resource: 503 `Retry-After: 15`.
+   A row with `media_removed_at` set (the server removed the video by retention; the column is missing on a
+   0.2 database, read as "not removed") passes this step whatever its stored status: the page then is the
+   steps page with the notice "The video was removed to save space. The steps are below." (screens.md 12.2).
 
 | Method, path | Response |
 |---|---|
 | `GET /v/{slug}` | 200 viewer HTML (screens.md 12.1/12.2) or a state page |
 | `POST /v/{slug}/unlock` | form `key=…` (`application/x-www-form-urlencoded`, ≤ 1 KiB; `key` = base64url of the 32-byte PBKDF2 output the gate page derived in the browser, 13.2; bad format → 400 gate page). Order: `Origin` must equal the server origin (else 403) → `RL_UNLOCK` key `ip:slug` and `RL_UNLOCK_IP` key `ip` (429 gate page with "Too many tries…", `Retry-After: 60`) → D1 lockout check (≥ 50 failures in the current 15-min window → 429 "locked" page) → verifier compare (one SHA-256, no PBKDF2 on the server). Right: 303 `Location: /v/{slug}` + cookie. Wrong: 401 gate page with error; failure counted |
-| `GET /v/{slug}/media` | R2 object of `media_key`; supports one `Range` (`bytes=a-b`, `a-`, `-n`) → 206 with `Content-Range`; no Range → 200; unsatisfiable → 416; multiple ranges → 200 full. Headers: `Content-Type` stored type, `Accept-Ranges: bytes`, `Content-Length`, `Content-Disposition: inline`, `Cache-Control: private, no-store` |
-| `GET /v/{slug}/download` | 404 unless `allow_download`; else 200 full object, `Content-Disposition: attachment; filename="{ascii safe title}.{ext}"; filename*=UTF-8''{percent-encoded title}.{ext}` |
+| `GET /v/{slug}/media` | 404 when the media was removed (`media_removed_at`, 10.8) or there is none. Otherwise the R2 object of `media_key`; supports one `Range` (`bytes=a-b`, `a-`, `-n`) → 206 with `Content-Range`; no Range → 200; unsatisfiable → 416; multiple ranges → 200 full. Headers: `Content-Type` stored type, `Accept-Ranges: bytes`, `Content-Length`, `Content-Disposition: inline`, `Cache-Control: private, no-store` |
+| `GET /v/{slug}/download` | 404 unless `allow_download` and the media was not removed (10.8); else 200 full object, `Content-Disposition: attachment; filename="{ascii safe title}.{ext}"; filename*=UTF-8''{percent-encoded title}.{ext}` |
+| `GET /v/{slug}/chapters.vtt` | WebVTT `kind="chapters"`, made on request from `pattern.json` (nothing is stored; no new row in `files`): one cue per Pattern step `section` whose step has a `videoMs`, starting at `videoMs - 1000` (not before 0) and ending where the next cue starts or at `duration_ms`; same gate, `Content-Type: text/vtt; charset=utf-8`, `Content-Disposition: inline` and headers as the other text files (14.2). 404 when the link is steps-only, its video was removed (`media_removed_at`), `pattern.json` is missing or has no timed section. The viewer page links it with `<track kind="chapters">` and lists the chapters under the player only when it would answer 200 |
 | `GET /v/{slug}/poster.webp`, `/captions.vtt`, `/transcript.json`, `/pattern.json`, `/pattern.md`, `/ai.md`, `/steps/step-{nn}.webp` | the file from `files/`, 404 if absent; types from 10.4; `Cache-Control: private, no-store`; text types add `Content-Security-Policy: default-src 'none'; sandbox` |
 | `POST /v/{slug}/view` | 204; `Origin` must match; counts a view (13.4); no body |
 | `GET /assets/{hash}/{file}` | static from `ASSETS` (`viewer.js`, `player.js`, `viewer.css`, `tokens.css`, `base.css`, `shuttle.css`, `icons/*.svg`; the files sit in `public/assets/v1/`); `{hash}` must equal `ASSET_VERSION` in `server/src/viewer/asset-version.js`, a hash of every file there written by `npm run sync-ui`; any other value, including the old `v1`, is a 404; `Cache-Control: public, max-age=31536000, immutable` |
@@ -891,6 +964,32 @@ Common gate for every `/v/{slug}…` route, in order:
 Delete `views` and `view_salts` older than 1 day; abort `uploads` open for more than 24 h (and the R2
 multipart); delete `unlock_failures` older than 1 day; delete `ai_usage` older than 7 days. Also an R2
 lifecycle rule (set by setup) aborts incomplete multipart uploads after 1 day.
+
+**Retention rule** (opt in; `owner_settings.remove_media_after_days`, default NULL = never, so a server
+that is never configured never deletes anything). With 30, 90 or 365 set, each run selects videos
+that still have `media_key`, are not pinned (`keep_media = 0`), have no open upload, and were created
+more than N days ago (a link that expired or was turned off more than N days ago was created earlier,
+so it is always among them; a link younger than N days is never touched), oldest first. Per video, one
+guarded `UPDATE` runs first: `media_key = NULL, media_bytes = 0, media_hidden = 0, status = 'ready',
+media_removed_at = now WHERE id = ? AND media_key = {the key selected} AND keep_media = 0 AND NOT EXISTS
+(open upload)`. Only when it changed one row is exactly that R2 object (`media_key`) deleted, so an
+upload that completes, a pin or a new upload after the SELECT wins and nothing of theirs is deleted.
+`files/` (Pattern, step pictures, transcript, captions, poster) and `transcript-raw/` are never touched,
+and the storage total drops by `media_bytes` because it is a sum over the rows.
+**Budget:** Workers Free allows 50 D1 queries per invocation, and the rest of the clean-up uses about 6
+plus a few per stale upload. The pass is capped at 30 D1 queries (`RETENTION_QUERY_BUDGET`): 1 for the
+setting, 1 for the candidates, then 1 per video, so **at most 28 videos per daily run** (about 840 a
+month); a backlog is worked off over several nights. Idempotent: a removed video has no `media_key` and
+is not selected again. A video that fails is logged (`cron-retention`, video id only) and the rest go on;
+if the R2 delete fails after the row was updated, the object is left in R2 with no row pointing at it.
+A later upload that completes (re-recording, a new trim) clears `media_removed_at`; the extension
+sends none for a removed video (9.3). On a database without migration 0005 (the Worker was updated, the
+database was not) every read of the new table or columns is treated as "feature unavailable": the
+settings routes answer 404 like a 0.2 server, `usage.freeableBytes` is left out, `VideoInfo` has no
+`keepMedia` or `mediaRemovedAt` (the extension hides the pin), `PATCH keepMedia` answers 400, the
+clean-up removes nothing, and uploads complete as before. The viewer row the
+page reads (`videos.*`) carries `media_removed_at`; `/v/{slug}/media` and `/download` answer 404 for
+it, and the viewer page shows "Video removed" with the steps and transcript (screens.md 12).
 
 ### 10.9 Setup and deploy scripts (`server/scripts/*.mjs`, node only, no deps but `wrangler`)
 `npm run setup` (idempotent):
@@ -1031,6 +1130,18 @@ CREATE TABLE ai_usage (
   seconds INTEGER NOT NULL
 );
 ```
+**Migration `0005_retention.sql`** (additive; `npm run update` applies it like 0004, as it applies every file in
+`migrations/` not applied yet):
+```sql
+ALTER TABLE videos ADD COLUMN keep_media INTEGER NOT NULL DEFAULT 0;   -- pin
+ALTER TABLE videos ADD COLUMN media_removed_at INTEGER;                -- epoch ms, NULL = never removed
+CREATE TABLE owner_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),                               -- one row
+  remove_media_after_days INTEGER CHECK (remove_media_after_days IS NULL OR remove_media_after_days IN (30, 90, 365)),
+  updated_at INTEGER NOT NULL
+);
+INSERT INTO owner_settings (id, remove_media_after_days, updated_at) VALUES (1, NULL, 0);
+```
 Storage total = `SUM(media_bytes + files_bytes)` over videos + `SUM(size)` of parts of open uploads.
 All queries use bound parameters (`prepare(…).bind(…)`); no string-built SQL.
 
@@ -1038,7 +1149,8 @@ All queries use bound parameters (`prepare(…).bind(…)`); no string-built SQL
 
 ## 12. R2 key layout (bucket private; no `r2.dev` URL, no custom domain on the bucket)
 ```
-videos/{videoId}/media/{uploadId}.{mp4|webm}      one complete object at a time (+ one open upload)
+videos/{videoId}/media/{uploadId}.{mp4|webm}      one complete object at a time (+ one open upload); the only
+                                                  objects the retention rule (10.8) deletes, and only these
 videos/{videoId}/files/poster.webp
 videos/{videoId}/files/captions.vtt
 videos/{videoId}/files/transcript.json
@@ -1152,7 +1264,7 @@ event handlers or `href`/`src` except as escaped text. Step page URLs are shown 
   "manifest_version": 3,
   "name": "Shuttle",
   "short_name": "Shuttle",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Record your screen, trim, and send a private link with a transcript and a step-by-step guide.",
   "minimum_chrome_version": "120",
   "incognito": "not_allowed",
@@ -1279,17 +1391,20 @@ export const PATHS = Object.freeze({
  * @property {boolean} linkPassword    @property {boolean} linkDownload
  * @property {boolean} hideEmails      @property {string[]} hideWords   (≤ 50, each 1–40 chars)
  * @property {boolean} allSitesAsked   true once the all-pages ask (3.6) was shown
+ * @property {'video'|'steps'} lastKind  what the popup preselects (first run `video`)
+ * @property {boolean} stepsHintSeen   the one-time "Steps + narration" hint is done
  * @property {{ corner: 'top-left'|'top-right'|'bottom-left'|'bottom-right', size: 'S'|'M'|'L' }} screenBubble
  */
 export const DEFAULT_SETTINGS = Object.freeze({ version: 1, source: 'tab', cameraOn: true,
   cameraDeviceId: null, micOn: true, micDeviceId: null, captureSteps: false, countdown: true,
   shrinkControls: true, quality: 'high', tabAudio: true, copyLinkOnStop: true, linkExpiry: 'never',
   linkPassword: false, linkDownload: false, hideEmails: true, hideWords: [], allSitesAsked: false,
+  lastKind: 'video', stepsHintSeen: false,
   screenBubble: { corner: 'bottom-left', size: 'M' } });
 export function normalizeSettings(raw) /* → Settings (unknown keys dropped, bad values → defaults) */ {}
 export async function loadSettings() /* → Settings */ {}
 export async function saveSettings(patch) /* → Settings */ {}
-export function toRecOptions(settings, kind) /* → RecOptions */ {}
+export function toRecOptions(settings, kind) /* → RecOptions; kind 'steps': no source, camera, tab audio or countdown, but `mic`/`micDeviceId` follow the settings (the narration) */ {}
 ```
 
 ### 16.5 `src/ui/*.js` (B4 provides; B5 and B3's recorder window consume)
@@ -1321,10 +1436,10 @@ export function toRecOptions(settings, kind) /* → RecOptions */ {}
 | `redact.js` | `isPrivateField(info, words): RedactedKind\|null`; `classifyValue(value, { hideEmails, words, fieldName }): RedactedKind\|null`; `cleanUrl(url): string`; `urlPattern(url): string`; `hiddenNoun(kind): string`; `isLuhn(digits): boolean` |
 | `selectors.js` | `isGeneratedToken(s): boolean`; `isStableClass(c): boolean`; `rankSelectors(cands: SelectorCandidate[]): Selector[]`; `selectorText(sel): string` |
 | `instructions.js` | `kindWord(role): string`; `positionWord(bbox, viewport): string`; `writeInstruction(step): string`; `mergeSteps(steps: Step[], incoming: Step): { steps: Step[], merged: boolean }` |
-| `pattern.js` | `buildPattern({ video, steps, title, createdAt, appVersion, browser, link, durationMs }): Pattern`; `serializePattern(p): string` (2-space JSON, key order as in pattern-format 1); `validatePattern(obj): { ok: true } \| { ok: false, errors: string[] }`; `screenshotName(index): string`; `autoPreconditions(steps): string[]`; `autoExpectedResult(steps): string` |
+| `pattern.js` | `buildPattern({ video, steps, title, createdAt, appVersion, browser, link, durationMs, goal?, transcript?, redaction? }): Pattern` (`transcript` in edited time and `redaction: { hideEmails, words }` give each step its `said`; a step's `section` moves to the next kept step when its own step is left out); `serializePattern(p): string` (2-space JSON, key order as in pattern-format 1); `validatePattern(obj): { ok: true } \| { ok: false, errors: string[] }`; `screenshotName(index): string`; `autoPreconditions(steps): string[]`; `autoExpectedResult(steps): string` |
 | `pattern-md.js` | `renderPatternMarkdown(p): string`; `escapeMarkdown(s): string` |
 | `ai-text.js` | `renderAiText(p: Pattern\|null, o: { title, createdAt, durationMs, transcript: Transcript\|null, link: string\|null, filesBase: string\|null, viewport }): string` |
-| `transcript.js` | `stitchSegments(segs: TranscriptSegment[], durationMs): Transcript`; `mapTranscript(t, e, durationMs): Transcript`; `toVtt(t): string`; `toPlainText(t): string`; `searchTranscript(t, q): { cueIndex, start, end }[]`; `validateTranscript(obj)`; `activeCueIndex(t, ms): number` |
+| `transcript.js` | `stitchSegments(segs: TranscriptSegment[], durationMs): Transcript`; `mapTranscript(t, e, durationMs): Transcript`; `toVtt(t): string`; `toPlainText(t): string`; `searchTranscript(t, q): { cueIndex, start, end }[]`; `validateTranscript(obj)`; `activeCueIndex(t, ms): number`; `attachNarration(steps, cues, redaction?): { said: (string\|null)[], at: number[] }` (pattern-format 1.2) |
 | `waveform.js` | `peaksToPath(peaks: Float32Array, width, height): string` (SVG path data for the Timeline) |
 
 ### 16.7 `src/net/**` (B6 provides; the only `fetch`)
@@ -1506,7 +1621,8 @@ in the same change:
 11. `runtime.onMessage` listeners only in `src/sw/`, `src/offscreen/`, `src/page/host.js`,
     `src/page/steps.js` (the new `NO_MESSAGE_LISTENER_DIRS` is every other folder of `src/`). Pages
     read state from `chrome.storage.session` instead.
-12. `chrome.permissions.request` only in `src/popup/`, `src/options/`, `src/setup/`;
+12. `chrome.permissions.request` only in `src/popup/`, `src/options/`, `src/setup/` and
+    `src/review/check-panel.js` ("Check steps" asks for the optional all-pages access, from a click);
     `chrome.permissions.remove` only in `src/options/` and `src/net/server-config.js`.
 13. `chrome.tabs.captureVisibleTab` only in `src/sw/` and `src/popup/`; `tabCapture.` only in `src/sw/`;
     `desktopCapture.` only in `src/recorder/`; `getDisplayMedia` and `documentPictureInPicture`

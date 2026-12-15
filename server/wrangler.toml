@@ -55,7 +55,7 @@ simple = { limit = 300, period = 60 }
 crons = ["17 3 * * *"]
 
 [vars]
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 MAX_TOTAL_BYTES = "9000000000"      # the default; setup lowers it in wrangler.local.toml when other buckets share the free 10 GB
 MAX_VIDEO_BYTES = "4000000000"
 AI_DAILY_SECONDS = "12600"          # 210 min of the ~214 free Whisper minutes a day

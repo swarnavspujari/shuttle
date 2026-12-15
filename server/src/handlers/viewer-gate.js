@@ -24,6 +24,16 @@ import { gatePage } from '../viewer/gate.js';
 const bare = (status, headers = {}) => new Response(null, { status, headers });
 
 /**
+ * True for a video the server removed (retention) and that has no media again: `media_removed_at`
+ * is set and `media_key` is empty. A row recording anew into the same video has a `media_key` and is
+ * an ordinary not-ready video until its upload completes. The column is missing on a 0.2 database.
+ * @param {VideoRow} v
+ */
+export function isMediaRemoved(v) {
+  return /** @type {any} */ (v).media_removed_at != null && !v.media_key;
+}
+
+/**
  * Steps 1-2: RL_PUBLIC by IP, then the slug format.
  * @param {RouteContext} rc
  * @param {boolean} isPage HTML route (pages) or sub-resource (bare status)
@@ -101,7 +111,9 @@ export async function gate(rc, isPage) {
   if (!live.ok) return live;
   const locked = await passwordCheck(rc, live.video, isPage);
   if (locked) return { ok: false, response: locked };
-  if (live.video.status !== 'ready') {
+  // A video the server removed (retention) keeps its steps, so it stays viewable whatever its stored
+  // status says. Not so while the owner records again into it (a new `media_key`): that is not ready.
+  if (live.video.status !== 'ready' && !isMediaRemoved(live.video)) {
     return { ok: false, response: isPage ? almostReadyPage() : bare(503, { 'Retry-After': '15' }) };
   }
   return live;

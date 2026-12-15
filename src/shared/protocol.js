@@ -33,6 +33,7 @@ export const MSG = Object.freeze({
   PROGRESS: 'sw/progress',
   STEP_EVENT: 'sw/step-event',
   STEP_PRESHOT: 'sw/step-preshot',
+  CHECK_STEP: 'sw/check-step',
   INJECT_UI: 'sw/inject-ui',
   FOCUS_RECORDING: 'sw/focus-recording',
   ENSURE_OFFSCREEN: 'sw/ensure-offscreen',
@@ -41,6 +42,7 @@ export const MSG = Object.freeze({
   FRAME_HELLO: 'sw/frame-hello',
   FRAME_LAYOUT: 'sw/frame-layout',
   JOB_KICK: 'sw/kick',
+  JOB_HIDE: 'sw/hide-changed',
   JOB_RETRY: 'sw/retry',
   JOB_DELETE: 'sw/delete-video',
   JOB_SEND: 'sw/send',
@@ -51,6 +53,7 @@ export const MSG = Object.freeze({
   BUBBLE_LAYOUT: 'off/bubble-layout',
   STEP_ADD: 'off/step-add',
   KICK: 'off/kick',
+  HIDE_CHANGED: 'off/hide-changed',
   RETRY: 'off/retry',
   DELETE_VIDEO: 'off/delete-video',
   SEND: 'off/send',
@@ -378,6 +381,24 @@ function isSelectorCandidate(v) {
   });
 }
 
+/**
+ * One step of "Check steps" (section 5.2): where the step starts, the frames above its target, the
+ * target's role and name and its ranked selectors. Page text only ever stays data in it.
+ * @param {unknown} v
+ * @returns {boolean}
+ */
+function isCheckStep(v) {
+  return (
+    isRecord(v) &&
+    hasExactKeys(v, ['urlPattern', 'frame', 'role', 'name', 'selectors']) &&
+    isStr(v['urlPattern'], 8192) &&
+    (v['frame'] === null || isListOf(v['frame'], (url) => isStr(url, 8192), 16)) &&
+    isStrOrNull(v['role'], 64) &&
+    isStrOrNull(v['name'], 2000) &&
+    isListOf(v['selectors'], isSelectorCandidate, 5)
+  );
+}
+
 /** @param {unknown} v @returns {v is TargetInfo} */
 function isTargetInfo(v) {
   if (!isRecord(v)) return false;
@@ -544,6 +565,7 @@ export const FIELDS = Object.freeze({
     uiRects: (v) => isListOf(v, isRect, 4),
     viewport: isShotViewport,
   },
+  [MSG.CHECK_STEP]: { tabId: isId, step: isCheckStep, highlight: isBool },
   [MSG.INJECT_UI]: { tabId: isId },
   [MSG.FOCUS_RECORDING]: {},
   [MSG.ENSURE_OFFSCREEN]: {},
@@ -552,6 +574,7 @@ export const FIELDS = Object.freeze({
   [MSG.FRAME_HELLO]: {},
   [MSG.FRAME_LAYOUT]: { sessionId, op: frameOp, x: layoutNum, y: layoutNum },
   [MSG.JOB_KICK]: { videoId: (v) => v === null || isVideoId(v) },
+  [MSG.JOB_HIDE]: {},
   [MSG.JOB_RETRY]: { videoId, job: isJobType },
   [MSG.JOB_DELETE]: { videoId },
   [MSG.JOB_SEND]: { videoId, cancel: isBool },
@@ -586,6 +609,7 @@ export const FIELDS = Object.freeze({
     noPicture: isBool,
   },
   [MSG.KICK]: { videoId: (v) => v === null || isVideoId(v) },
+  [MSG.HIDE_CHANGED]: {},
   [MSG.RETRY]: { videoId, job: isJobType },
   [MSG.DELETE_VIDEO]: { videoId },
   [MSG.SEND]: { videoId, cancel: isBool },
@@ -623,6 +647,7 @@ export const ALLOWED_SENDERS = Object.freeze({
   [MSG.PROGRESS]: ['offscreen'],
   [MSG.STEP_EVENT]: ['content'],
   [MSG.STEP_PRESHOT]: ['content'],
+  [MSG.CHECK_STEP]: ['review'],
   [MSG.INJECT_UI]: ['popup'],
   [MSG.FOCUS_RECORDING]: ['popup'],
   [MSG.ENSURE_OFFSCREEN]: ['popup', 'review', 'library', 'recorder'],
@@ -631,7 +656,9 @@ export const ALLOWED_SENDERS = Object.freeze({
   [MSG.FRAME_HELLO]: ['frame'],
   [MSG.FRAME_LAYOUT]: ['frame'],
   // Pages ask the service worker for jobs; it opens the offscreen document and passes them on.
-  [MSG.JOB_KICK]: ['review', 'library', 'popup', 'setup', 'recorder'],
+  [MSG.JOB_KICK]: ['review', 'library', 'popup', 'setup', 'recorder', 'options'],
+  // Options saved "hide emails" or "also hide": only the Pattern files of sent videos are sent again.
+  [MSG.JOB_HIDE]: ['options'],
   [MSG.JOB_RETRY]: ['review'],
   [MSG.JOB_DELETE]: ['review', 'library', 'popup'],
   // "Send link" for a video recorded before a server was connected, and its "Cancel".
@@ -643,6 +670,7 @@ export const ALLOWED_SENDERS = Object.freeze({
   [MSG.BUBBLE_LAYOUT]: ['recorder'],
   [MSG.STEP_ADD]: ['sw'],
   [MSG.KICK]: ['sw'],
+  [MSG.HIDE_CHANGED]: ['sw'],
   [MSG.RETRY]: ['sw'],
   [MSG.DELETE_VIDEO]: ['sw'],
   [MSG.SEND]: ['sw'],

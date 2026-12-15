@@ -20,18 +20,23 @@ function iconButton({ label, iconName, hook, pressed, hidden }) {
 }
 
 /**
- * @param {{ slug: string, durationMs: number, hasPoster: boolean, captionsLanguage: string|null, mediaType?: string|null, mediaFinal?: boolean }} o
+ * @param {{ slug: string, durationMs: number, hasPoster: boolean, captionsLanguage: string|null, chaptersLanguage?: string|null, mediaType?: string|null, mediaFinal?: boolean }} o
  *   `captionsLanguage` is null when the video has no captions file (no captions button then).
+ *   `chaptersLanguage` is set when the Pattern has sections: the chapters track follows the captions track.
  *   `mediaType` and `mediaFinal` go to player.js, which shows "almost ready" instead of a player
  *   that cannot play the streamed copy while the finished file is still on its way.
  */
-export function playerHtml({ slug, durationMs, hasPoster, captionsLanguage, mediaType = null, mediaFinal = true }) {
+export function playerHtml({ slug, durationMs, hasPoster, captionsLanguage, chaptersLanguage = null, mediaType = null, mediaFinal = true }) {
   const total = formatDuration(durationMs);
   const seconds = Math.max(0, Math.round(durationMs / 1000));
   return html`<div class="n-player v-player" data-player data-media-final="${mediaFinal ? '1' : '0'}"${mediaType ? html` data-media-type="${mediaType}"` : ''}>
         <video controls preload="metadata" playsinline src="/v/${slug}/media"${hasPoster ? html` poster="/v/${slug}/poster.webp"` : ''} data-video>${
           captionsLanguage
             ? html`<track kind="captions" srclang="${captionsLanguage}" label="Captions" src="/v/${slug}/captions.vtt">`
+            : ''
+        }${
+          chaptersLanguage
+            ? html`<track kind="chapters" srclang="${chaptersLanguage}" label="Chapters" src="/v/${slug}/chapters.vtt">`
             : ''
         }</video>
         <div class="n-player-captions v-captions" data-captions-box hidden><span data-captions-text></span></div>

@@ -16,6 +16,7 @@ import { loadSettings } from '../shared/settings.js';
 import { getProgress, onProgress } from '../shared/state.js';
 import { db, edits, net, opfs, sending, time, transcripts, ui } from './deps.js';
 import { finalIsCurrent, saveCaptions, savePatternFolder, saveVideoFile, videoExtension } from './files.js';
+import { mountReplayTools } from './check-panel.js';
 import { openLinkSheet, storeRemote } from './link-sheet.js';
 import { createPlayer } from './player.js';
 import { historyPush, historyRedo, historyStart, historyUndo } from './pure.js';
@@ -188,6 +189,8 @@ async function copyLink(link, btn) {
 async function renderReview(initial, hasServer, copyOnStop) {
   let video = initial;
   const isVideo = video.kind === 'video';
+  // A steps capture with narration has a transcript but no video to seek in.
+  const narrated = !isVideo && video.transcript.wanted;
   const d = video.durationMs;
   /** @type {JobProgress|null} */
   let progress = await getProgress(videoId);
@@ -212,6 +215,14 @@ async function renderReview(initial, hasServer, copyOnStop) {
   const servedCopy = createServedCopy({ videoId, db, getApi: net.getApi, hasChanges: edits.hasChanges });
   const followServedCopy = (/** @type {Edits} */ e) =>
     void servedCopy.update(e).then((result) => {
+      if (result === 'removed') {
+        cutNotice = notice({
+          tone: 'info',
+          text: 'The video was removed from your server to save space. Your edits stay on this computer; steps and notes still update the link.',
+        });
+        renderNotices();
+        return;
+      }
       if (result !== 'notice') return;
       cutNotice = notice({
         tone: 'warn',
@@ -403,6 +414,9 @@ async function renderReview(initial, hasServer, copyOnStop) {
     if (video.warnings.includes('mic-silent')) {
       list.push(notice({ tone: 'warn', text: "We didn't hear any sound from your microphone in this video." }));
     }
+    if (video.warnings.includes('mic-lost')) {
+      list.push(notice({ tone: 'warn', text: 'Your microphone was disconnected, so the rest of this recording has no narration.' }));
+    }
     if (cutNotice) list.push(cutNotice);
     const sendNow = sendInfo();
     if (sendNow.state === 'waiting' || sendNow.state === 'failed') {
@@ -480,7 +494,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
         onSelect: () => void saveVideoFile(video),
       });
     }
-    if (stepsTab.count() > 0) items.push({ label: 'Pattern (folder)', icon: 'folder', onSelect: () => void savePatternFolder(video) });
+    if (stepsTab.count() > 0) items.push({ label: 'Pattern (folder)', icon: 'folder', onSelect: () => void savePatternFolder(video, editedTranscript()) });
     const t = editedTranscript();
     if (t && t.cues.length > 0) items.push({ label: 'Captions (.vtt)', icon: 'captions', onSelect: () => void saveCaptions(video, t) });
     ui.openMenu(saveBtn, items);
@@ -520,9 +534,9 @@ async function renderReview(initial, hasServer, copyOnStop) {
   let playing = null;
   /** @type {ReturnType<typeof createTimeline>|null} */
   let timeline = null;
-  const transcriptTab = isVideo
+  const transcriptTab = isVideo || narrated
     ? createTranscriptTab({
-        seekEdited: (ms) => player?.seekEdited(ms),
+        seekEdited: isVideo ? (ms) => player?.seekEdited(ms) : null,
         onSetup: openSetup,
         onRetry: () => void send(TARGET.SW, MSG.JOB_RETRY, { videoId, job: 'transcribe' }).catch(() => undefined),
       })
@@ -707,7 +721,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
   };
   if (transcriptTab) addTab('transcript', 'Transcript', 'transcript', transcriptTab.el, null);
   addTab('steps', 'Steps', 'steps', stepsTab.el, stepsCount);
-  if (isVideo) {
+  if (isVideo || narrated) {
     const tablist = h('div', { class: 'n-tabs rv-tabs', role: 'tablist', 'aria-label': 'Transcript and steps' }, ...tabs);
     tablist.addEventListener('keydown', (e) => {
       const i = tabs.indexOf(/** @type {HTMLElement} */ (document.activeElement));
@@ -727,6 +741,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
     right.append(h('h2', { class: 'rv-steps-heading n-subtitle' }, 'Steps ', stepsCount), ...panels);
   }
   selectTab(0);
+  mountReplayTools({ parent: right, video: () => video, countEl: stepsCount });
 
   // Left column ----------------------------------------------------------------------------------------
   if (isVideo) {
@@ -803,7 +818,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
   renderNotices();
   applyEdits(history.present);
   renderSave();
-  if (!isVideo || (stepsTab.count() > 0 && !(editedTranscript()?.cues.length))) selectTab(isVideo ? 1 : 0);
+  if (!isVideo || (stepsTab.count() > 0 && !(editedTranscript()?.cues.length))) selectTab(isVideo || narrated ? 1 : 0);
 
   let reloadTimer = 0;
   onProgress(videoId, (p) => {

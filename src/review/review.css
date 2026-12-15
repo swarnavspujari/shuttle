@@ -457,6 +457,15 @@ body {
   padding: 0;
 }
 
+/* Narrated steps have no video: a line is text, not a seek link. */
+.rv-tline-static:hover {
+  background: transparent;
+}
+
+.rv-tline-static .n-tline-time:hover {
+  text-decoration: none;
+}
+
 .rv-mark-current {
   background: var(--warn);
   color: var(--on-danger);
@@ -882,4 +891,39 @@ body {
   .rv-frame {
     transition: none;
   }
+}
+
+/* Section heading above a step, and the note field (pattern-format 1.2) */
+.rv-section {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.rv-section-input {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--fw-strong);
+}
+
+.rv-note {
+  height: auto;
+  min-height: 56px;
+  padding: var(--space-2);
+  resize: vertical;
+}
+
+.rv-note-count {
+  margin: 0;
+  text-align: end;
+}
+
+.rv-note-warning:empty {
+  display: none;
+}
+
+.rv-add-section {
+  align-self: flex-start;
+  margin-left: calc(-1 * var(--space-2));
 }

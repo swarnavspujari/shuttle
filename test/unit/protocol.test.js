@@ -167,15 +167,31 @@ const VALID = {
     from: 'sw',
   },
   [MSG.KICK]: { fields: { videoId: null }, from: 'sw' },
+  [MSG.HIDE_CHANGED]: { fields: {}, from: 'sw' },
   [MSG.RETRY]: { fields: { videoId: VIDEO, job: 'send-final' }, from: 'sw' },
   [MSG.DELETE_VIDEO]: { fields: { videoId: VIDEO }, from: 'sw' },
   [MSG.SEND]: { fields: { videoId: VIDEO, cancel: false }, from: 'sw' },
   [MSG.JOB_KICK]: { fields: { videoId: null }, from: 'library' },
+  [MSG.JOB_HIDE]: { fields: {}, from: 'options' },
   [MSG.JOB_RETRY]: { fields: { videoId: VIDEO, job: 'send-final' }, from: 'review' },
   [MSG.JOB_DELETE]: { fields: { videoId: VIDEO }, from: 'popup' },
   [MSG.JOB_SEND]: { fields: { videoId: VIDEO, cancel: true }, from: 'library' },
   [MSG.RECOVER]: { fields: { closedVideoId: null }, from: 'sw' },
   [MSG.PING]: { fields: {}, from: 'sw' },
+  [MSG.CHECK_STEP]: {
+    fields: {
+      tabId: 12,
+      step: {
+        urlPattern: 'https://dash.example/*/r2/new',
+        frame: null,
+        role: 'button',
+        name: 'Create',
+        selectors: [{ kind: 'role', role: 'button', name: 'Create', matches: 1 }, { kind: 'css', css: 'main > button', matches: 1 }],
+      },
+      highlight: true,
+    },
+    from: 'review',
+  },
   [MSG.UI_MOUNT]: {
     fields: { sessionId: SESSION, kind: 'video', countdown: true, pill: true, bubble: true },
     from: 'sw',
@@ -517,4 +533,28 @@ test('sw/send takes a boolean cancel, from the review page and the library only'
   }
   assert.deepEqual([...(ALLOWED_SENDERS[MSG.JOB_SEND] ?? [])].sort(), ['library', 'review']);
   assert.deepEqual(ALLOWED_SENDERS[MSG.SEND], ['sw']);
+});
+
+test('sw/check-step comes from the review page only and takes a well-formed step', () => {
+  const step = { urlPattern: 'https://a.example/*', frame: ['https://f.example/x'], role: null, name: null, selectors: [{ kind: 'css', css: 'a', matches: 1 }] };
+  const send = (/** @type {Record<string, unknown>} */ f, kind = 'review') =>
+    routeCheck(msg(MSG.CHECK_STEP, { tabId: 1, step, highlight: false, ...f }), /** @type {any} */ (SENDERS)[kind], TARGET.SW, ENV);
+  assert.deepEqual(send({}), { ok: true });
+  assert.deepEqual([...(ALLOWED_SENDERS[MSG.CHECK_STEP] ?? [])], ['review']);
+  for (const kind of ['popup', 'library', 'content', 'frame', 'options']) {
+    assert.equal(/** @type {any} */ (send({}, kind))?.error?.code, ERR.E_FORBIDDEN_SENDER, kind);
+  }
+  for (const bad of [
+    { tabId: -1 },
+    { tabId: '1' },
+    { highlight: 'yes' },
+    { step: { ...step, extra: 1 } },
+    { step: { ...step, selectors: Array.from({ length: 6 }, () => step.selectors[0]) } },
+    { step: { ...step, selectors: [{ kind: 'script', css: 'a' }] } },
+    { step: { ...step, selectors: [{ kind: 'css', css: 'a', onclick: 'x' }] } },
+    { step: { ...step, frame: [1] } },
+    { step: { ...step, urlPattern: 5 } },
+  ]) {
+    assert.equal(/** @type {any} */ (send(bad))?.error?.code, ERR.E_BAD_MESSAGE, JSON.stringify(bad));
+  }
 });

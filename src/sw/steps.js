@@ -14,11 +14,12 @@
  */
 
 import { CAPTURE_MIN_GAP_MS, PATHS } from '../shared/constants.js';
-import { MSG, TARGET } from '../shared/protocol.js';
+import { ERR, MSG, ShuttleError, TARGET } from '../shared/protocol.js';
 import { send } from '../shared/messaging.js';
 import { loadSettings, moveHideWords } from '../shared/settings.js';
 import { getRecState } from '../shared/state.js';
 import { isRestrictedUrl } from '../shared/lib.js';
+import { combineFindings, originPattern, urlMatches } from '../lib/replay-check.js';
 
 /** @typedef {import('../shared/types.js').RecState} RecState */
 /** @typedef {import('../shared/types.js').StepEvent} StepEvent */
@@ -463,4 +464,85 @@ async function takeShot(msg, sender) {
     shotViewport,
     noPicture,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Check steps (contracts 5.5): look for a recorded step's element in a tab. Find only.
+// ---------------------------------------------------------------------------------------------
+
+/** The page script of the check (a classic script, injected with chrome.scripting). */
+const CHECK_SCRIPT = 'src/page/check.js';
+
+/**
+ * `sw/check-step`: does the tab show the page of this step, and does exactly one element match
+ * one of the step's selectors? Never clicks, types or changes anything: the page script only
+ * counts matches, and outlines the element it found for a moment.
+ * @param {{ tabId: number, step: import('../lib/replay-check.js').CheckStep, highlight: boolean }} msg
+ * @returns {Promise<{ result: import('../lib/replay-check.js').CheckResult }>}
+ */
+export async function checkStep(msg) {
+  const { tabId, step } = msg;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) throw new ShuttleError(ERR.E_TAB_CLOSED, 'That tab is closed.');
+  // Without access to the tab's site the browser leaves its address out. When the step's own site
+  // is allowed, an address that is missing means the tab is on another site: not this step's page.
+  const url = tab.url;
+  const own = originPattern(step.urlPattern);
+  const allowed = async () => (own ? chrome.permissions.contains({ origins: [own] }).catch(() => false) : false);
+  if (typeof url !== 'string' || url === '') {
+    if (await allowed()) return { result: { status: 'page-mismatch', rank: null, kind: null, matches: 0 } };
+    throw new ShuttleError(ERR.E_PERMISSION_REFUSED, 'Shuttle needs access to the page to look at it.');
+  }
+  if (!urlMatches(url, step.urlPattern)) {
+    return { result: { status: 'page-mismatch', rank: null, kind: null, matches: 0 } };
+  }
+  if (isRestrictedUrl(url)) throw new ShuttleError(ERR.E_RESTRICTED_PAGE, "Shuttle can't look at this page.");
+  // A step with no target (a page that opened, a key pressed on the page) is checked by its
+  // address alone. A step with a target but no usable selector (all were private) cannot be found.
+  if (step.selectors.length === 0) {
+    const none = step.role === null && step.name === null;
+    return { result: { status: none ? 'ok' : 'missing', rank: null, kind: null, matches: 0 } };
+  }
+  const depth = step.frame?.length ?? 0;
+  const arg = { op: 'find', selectors: step.selectors, role: step.role, name: step.name, depth };
+  /** @type {import('../lib/replay-check.js').FrameFinding[]} */
+  const frames = [];
+  try {
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: [CHECK_SCRIPT] });
+    const runs = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: (/** @type {any} */ a) => /** @type {any} */ (globalThis).shuttleCheckRun?.(a) ?? null,
+      args: [arg],
+    });
+    for (const run of runs) {
+      const r = /** @type {any} */ (run.result);
+      if (!r || typeof r.href !== 'string' || !Number.isInteger(r.depth) || !Array.isArray(r.counts)) continue;
+      frames.push({
+        frameId: run.frameId,
+        href: r.href,
+        depth: r.depth,
+        counts: step.selectors.map((_, i) => (Number.isInteger(r.counts[i]) ? r.counts[i] : 0)),
+      });
+    }
+  } catch {
+    // Only a missing permission is a refusal. A frame that went away or a page that is still
+    // loading is passing: the panel looks again.
+    if (!(await allowed())) {
+      throw new ShuttleError(ERR.E_PERMISSION_REFUSED, 'Shuttle needs access to the page to look at it.');
+    }
+    throw new ShuttleError(ERR.E_INTERNAL, 'The page is not ready. Shuttle will look again.');
+  }
+  const { result, frameId } = combineFindings(step, frames);
+  if (msg.highlight && result.status === 'ok' && result.rank !== null && frameId !== null) {
+    const done = await chrome.scripting
+      .executeScript({
+        target: { tabId, frameIds: [frameId] },
+        func: (/** @type {any} */ a) => /** @type {any} */ (globalThis).shuttleCheckRun?.(a) ?? null,
+        args: [{ ...arg, op: 'highlight', index: result.rank - 1 }],
+      })
+      .catch(() => null);
+    // Found but out of view: the page is not scrolled for it; the panel says so.
+    if (done && done[0]?.result && /** @type {any} */ (done[0].result).done === false) result.offscreen = true;
+  }
+  return { result };
 }

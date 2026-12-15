@@ -10,7 +10,7 @@
  * them (`moveHideWords`).
  */
 
-import { getHideWords, setHideWords } from '../store/db.js';
+import { getHideWords, setHideEmails, setHideWords } from '../store/db.js';
 
 /** @typedef {import('./types.js').RecOptions} RecOptions */
 
@@ -34,6 +34,8 @@ import { getHideWords, setHideWords } from '../store/db.js';
  * @property {boolean} hideEmails
  * @property {string[]} hideWords (at most 50, each 1 to 40 characters)
  * @property {boolean} allSitesAsked true once the all-pages ask (section 3.6) was shown
+ * @property {'video'|'steps'} lastKind The kind the popup preselects (the last one started or picked).
+ * @property {boolean} stepsHintSeen true once the "Steps + narration" hint was closed or a steps capture started
  * @property {{ corner: 'top-left'|'top-right'|'bottom-left'|'bottom-right',
  *   size: 'S'|'M'|'L' }} screenBubble
  */
@@ -62,6 +64,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   hideEmails: true,
   hideWords: /** @type {readonly string[]} */ (Object.freeze([])),
   allSitesAsked: false,
+  lastKind: /** @type {Settings['lastKind']} */ ('video'),
+  stepsHintSeen: false,
   screenBubble: Object.freeze({
     corner: /** @type {Settings['screenBubble']['corner']} */ ('bottom-left'),
     size: /** @type {Settings['screenBubble']['size']} */ ('M'),
@@ -73,6 +77,7 @@ const QUALITIES = /** @type {const} */ (['standard', 'high', 'highest']);
 const EXPIRIES = /** @type {const} */ (['never', '1d', '7d', '30d']);
 const CORNERS = /** @type {const} */ (['top-left', 'top-right', 'bottom-left', 'bottom-right']);
 const SIZES = /** @type {const} */ (['S', 'M', 'L']);
+const KINDS = /** @type {const} */ (['video', 'steps']);
 
 /**
  * @template {string} T
@@ -146,6 +151,8 @@ export function normalizeSettings(raw) {
     hideEmails: bool(r['hideEmails'], d.hideEmails),
     hideWords: words(r['hideWords']),
     allSitesAsked: bool(r['allSitesAsked'], d.allSitesAsked),
+    lastKind: oneOf(r['lastKind'], KINDS, d.lastKind),
+    stepsHintSeen: bool(r['stepsHintSeen'], d.stepsHintSeen),
     screenBubble: {
       corner: oneOf(bubble['corner'], CORNERS, d.screenBubble.corner),
       size: oneOf(bubble['size'], SIZES, d.screenBubble.size),
@@ -184,6 +191,19 @@ export async function moveHideWords() {
 }
 
 /**
+ * When the extension is updated (`runtime.onInstalled`, reason `update`): moves words still kept
+ * in `chrome.storage.local` to IndexedDB (`moveHideWords`) and writes the copy of "hide emails"
+ * that the offscreen document reads, so an upgraded install hides what its owner chose at once
+ * (not only after the next settings save). A Pattern already on the server is sent again only
+ * when its recorded "hide" settings differ from these (`queueStoredChanges`).
+ * @returns {Promise<void>}
+ */
+export async function migrateSettings() {
+  await moveHideWords();
+  await saveSettings({});
+}
+
+/**
  * Merges `patch` into the saved settings, normalizes the result and saves it.
  * @param {Partial<Settings>} patch
  * @returns {Promise<Settings>} The settings as saved.
@@ -205,6 +225,7 @@ async function save(patch) {
   let kept = next;
   try {
     await setHideWords(next.hideWords);
+    await setHideEmails(next.hideEmails);
     kept = { ...next, hideWords: [] };
   } catch {
     // No IndexedDB here (unit tests): the words stay in the record.
@@ -215,8 +236,9 @@ async function save(patch) {
 
 /**
  * The options for a new recording (the `RecOptions` of the `sw/rec-start` message).
- * "Capture steps only" (`kind: 'steps'`) records no media: no camera, no microphone, no tab
- * audio, no countdown. The camera-only source always has the camera on.
+ * "Capture steps only" (`kind: 'steps'`) records no media: no camera, no tab audio, no countdown.
+ * The microphone choice is honoured: it is "Narrate", heard only for the transcript (no audio is
+ * stored). The camera-only source always has the camera on.
  * @param {Settings} settings
  * @param {'video'|'steps'} kind
  * @returns {RecOptions}
@@ -228,8 +250,8 @@ export function toRecOptions(settings, kind) {
       source: null,
       camera: false,
       cameraDeviceId: null,
-      mic: false,
-      micDeviceId: null,
+      mic: settings.micOn,
+      micDeviceId: settings.micDeviceId,
       tabAudio: false,
       captureSteps: true,
       quality: settings.quality,

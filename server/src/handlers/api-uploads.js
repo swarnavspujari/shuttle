@@ -226,11 +226,20 @@ export async function complete(rc) {
 
   const obj = await env.BUCKET.resumeMultipartUpload(u.r2_key, u.r2_upload_id).complete(parts);
   const previous = v.media_key;
+  // A video the retention rule removed has media again; `media_removed_at` (migration 0005) is
+  // only there on a migrated database, and the upload completes without it on an older one.
+  // The SQL text is never built from pieces (policy T-08): two statements, one per schema.
+  const media = v.media_removed_at === undefined
+    ? env.DB.prepare(
+        `UPDATE videos SET media_key = ?, media_type = ?, media_bytes = ?, duration_ms = ?, width = ?, height = ?,
+           media_hidden = 0, media_final = ?, updated_at = ? WHERE id = ?`,
+      )
+    : env.DB.prepare(
+        `UPDATE videos SET media_key = ?, media_type = ?, media_bytes = ?, duration_ms = ?, width = ?, height = ?,
+           media_hidden = 0, media_final = ?, media_removed_at = NULL, updated_at = ? WHERE id = ?`,
+      );
   await env.DB.batch([
-    env.DB.prepare(
-      `UPDATE videos SET media_key = ?, media_type = ?, media_bytes = ?, duration_ms = ?, width = ?, height = ?,
-         media_hidden = 0, media_final = ?, updated_at = ? WHERE id = ?`,
-    ).bind(u.r2_key, u.mime_type, obj.size, d, body.width, body.height, body.final === false ? 0 : 1, now, v.id),
+    media.bind(u.r2_key, u.mime_type, obj.size, d, body.width, body.height, body.final === false ? 0 : 1, now, v.id),
     env.DB.prepare("UPDATE uploads SET state = 'complete' WHERE id = ?").bind(u.id),
     env.DB.prepare('DELETE FROM upload_parts WHERE upload_id = ?').bind(u.id),
   ]);

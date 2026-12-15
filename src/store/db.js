@@ -438,6 +438,25 @@ export async function getHideWords() {
   });
 }
 
+const HIDE_EMAILS = 'hideEmails';
+
+/**
+ * The "Hide email addresses" setting as the offscreen document can read it (it has no
+ * `chrome.storage`): it hides spoken ones in a Pattern's narration.
+ * @returns {Promise<boolean|null>} The saved choice, or null when none was saved here (then hide).
+ */
+export async function getHideEmails() {
+  return inTx(['secrets'], 'readonly', async (tx) => {
+    const row = await req(tx.objectStore('secrets').get(HIDE_EMAILS));
+    return row && typeof row.value === 'boolean' ? row.value : null;
+  });
+}
+
+/** @param {boolean} hide @returns {Promise<void>} */
+export async function setHideEmails(hide) {
+  await inTx(['secrets'], 'readwrite', (tx) => req(tx.objectStore('secrets').put({ name: HIDE_EMAILS, value: hide })));
+}
+
 /** @param {string[]} words @returns {Promise<void>} */
 export async function setHideWords(words) {
   await inTx(['secrets'], 'readwrite', (tx) => req(tx.objectStore('secrets').put({ name: HIDE_WORDS, value: [...words] })));

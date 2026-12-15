@@ -30,6 +30,8 @@ const PAGES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures'
  * @property {string} id
  * @property {string} slug
  * @property {string} title
+ * @property {'video'|'steps'} kind
+ * @property {Map<string, Buffer>} files Files put with `PUT /files/{name}` (pattern.json, transcript.json, pictures).
  * @property {Map<string, FakeUpload>} uploads
  * @property {Buffer|null} media
  * @property {Record<string, any>|null} completeBody
@@ -56,6 +58,35 @@ window.resumeAudio = () => ctx.resume();
 addEventListener('pointerdown', () => ctx.resume());
 </script></body></html>`;
 
+/**
+ * The three pages of the scripted SOP (e2e/sop-size.spec.js): a small sign-up flow with two page
+ * changes. Plain styling and some text, like an internal tool.
+ * @param {number} n 1 to 3
+ */
+function sopPage(n) {
+  const shell = (/** @type {string} */ title, /** @type {string} */ body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>
+<style>body{margin:0;font:16px system-ui,sans-serif;background:#f4f6fa;color:#1b2430}header{background:#1f3a5f;color:#fff;padding:14px 32px;font-size:20px}
+main{max-width:640px;margin:32px auto;background:#fff;border:1px solid #d5dbe5;border-radius:8px;padding:28px 32px}
+label{display:block;margin:16px 0 4px;font-weight:600}input,select,textarea{font:inherit;width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #9aa6b8;border-radius:4px}
+button,a.btn{display:inline-block;margin-top:22px;padding:10px 20px;font:inherit;background:#2563eb;color:#fff;border:0;border-radius:4px;text-decoration:none;cursor:pointer}
+p.note{color:#52607a;line-height:1.5}</style></head><body><header>Acme onboarding</header><main>${body}</main></body></html>`;
+  if (n === 1) {
+    return shell('Create your account', `<h1>Create your account</h1><p class="note">Fill in your details. You can change them later in Settings.</p>
+<label for="name">Full name</label><input id="name" name="name">
+<label for="email">Work email</label><input id="email" name="email" type="text">
+<label><input id="terms" type="checkbox" style="width:auto"> I agree to the terms of service</label>
+<a class="btn" id="continue" href="/fixture/sop-2.html">Continue</a>`);
+  }
+  if (n === 2) {
+    return shell('Your team', `<h1>Tell us about your team</h1><p class="note">This helps us set up the right workspace.</p>
+<label for="company">Company</label><input id="company" name="company">
+<label for="notes">What will you use it for?</label><textarea id="notes" name="notes" rows="3"></textarea>
+<a class="btn" id="review" href="/fixture/sop-3.html">Review</a>`);
+  }
+  return shell('Review', `<h1>Review and confirm</h1><p class="note">Everything looks right. Confirm to create the workspace.</p>
+<button id="confirm" type="button" onclick="this.textContent='Done'">Confirm</button>`);
+}
+
 /** A page where nothing moves and nothing plays. */
 const STILL_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Still fixture</title></head>
 <body style="margin:0;background:#fff"><h1 style="font:48px sans-serif;margin:40px">Nothing moves here.</h1></body></html>`;
@@ -65,10 +96,11 @@ const BLANK_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Blan
 <body style="margin:0;background:#fff"></body></html>`;
 
 /**
- * @param {{ partSize?: number }} [options] `partSize` the server tells the client (default
- *   256 KiB, so short test recordings span several parts).
+ * @param {{ partSize?: number, cues?: boolean }} [options] `partSize` the server tells the client
+ *   (default 256 KiB, so short test recordings span several parts). `cues`: every segment gets one
+ *   spoken line ("Narration part N", 500 ms into the segment) instead of none.
  */
-export async function startFakeServer({ partSize = 256 * 1024 } = {}) {
+export async function startFakeServer({ partSize = 256 * 1024, cues = false } = {}) {
   const ownerKey = `shk_${crypto.randomBytes(32).toString('base64url').slice(0, 43)}`;
   /** @type {Map<string, FakeVideo>} */
   const videos = new Map();
@@ -116,7 +148,7 @@ export async function startFakeServer({ partSize = 256 * 1024 } = {}) {
       id: v.id,
       slug: v.slug,
       link: `${origin}/v/${v.slug}`,
-      kind: 'video',
+      kind: v.kind,
       title: v.title,
       status: v.media ? 'ready' : 'recording',
       mimeType: 'video/mp4',
@@ -174,6 +206,12 @@ export async function startFakeServer({ partSize = 256 * 1024 } = {}) {
       }
       return;
     }
+    const sop = /^\/fixture\/sop-([123])\.html$/.exec(path);
+    if (method === 'GET' && sop) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(sopPage(Number(sop[1])));
+      return;
+    }
     if (method === 'GET' && path === '/fixture/blank.html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(BLANK_PAGE);
@@ -206,7 +244,7 @@ export async function startFakeServer({ partSize = 256 * 1024 } = {}) {
       if (!VIDEO_ID.test(b.id)) return fail(res, 400, 'E_BAD_REQUEST');
       if (videos.has(b.id)) return json(res, 409, { error: { code: 'E_CONFLICT', message: 'exists' }, video: info(/** @type {FakeVideo} */ (videos.get(b.id)), origin) });
       /** @type {FakeVideo} */
-      const v = { id: b.id, slug: crypto.randomBytes(16).toString('base64url'), title: b.title, uploads: new Map(), media: null, completeBody: null, segments: [] };
+      const v = { id: b.id, slug: crypto.randomBytes(16).toString('base64url'), title: b.title, kind: b.kind === 'steps' ? 'steps' : 'video', files: new Map(), uploads: new Map(), media: null, completeBody: null, segments: [] };
       videos.set(v.id, v);
       const upload = b.media ? newUpload(v, b.media.mimeType) : null;
       return json(res, 201, { video: info(v, origin), upload });
@@ -214,6 +252,11 @@ export async function startFakeServer({ partSize = 256 * 1024 } = {}) {
     const v = videos.get(parts[1] ?? '');
     if (!v) return fail(res, 404, 'E_NOT_FOUND');
     if (parts.length === 2 && method === 'GET') return json(res, 200, info(v, origin));
+    if (parts.length === 2 && method === 'PATCH') {
+      const b = JSON.parse(data.toString('utf8') || '{}');
+      if (typeof b.title === 'string') v.title = b.title;
+      return json(res, 200, info(v, origin));
+    }
     if (parts.length === 2 && method === 'DELETE') {
       videos.delete(v.id);
       return json(res, 204);
@@ -250,6 +293,17 @@ export async function startFakeServer({ partSize = 256 * 1024 } = {}) {
         return json(res, 200, info(v, origin));
       }
     }
+    if (parts[2] === 'files' && parts.length >= 4) {
+      const name = decodeURIComponent(parts.slice(3).join('/'));
+      if (method === 'PUT') {
+        v.files.set(name, data);
+        return json(res, 200, { name, bytes: data.length });
+      }
+      if (method === 'DELETE') {
+        v.files.delete(name);
+        return json(res, 204);
+      }
+    }
     if (parts[2] === 'segments' && method === 'POST') {
       const n = Number(parts[3]);
       const startMs = Number(url.searchParams.get('startMs'));
@@ -257,7 +311,9 @@ export async function startFakeServer({ partSize = 256 * 1024 } = {}) {
       const ok = data.subarray(0, 4).toString('latin1') === 'RIFF' && data.readUInt32LE(24) === 16000 && data.readUInt16LE(22) === 1;
       if (!ok) return fail(res, 415, 'E_UNSUPPORTED_TYPE');
       v.segments.push({ n, startMs, durationMs, bytes: data.length });
-      return json(res, 200, { n, startMs, durationMs, language: 'en', text: '', cues: [] });
+      const text = `Narration part ${n}`;
+      const lines = cues ? [{ startMs: startMs + 500, endMs: startMs + 2500, text }] : [];
+      return json(res, 200, { n, startMs, durationMs, language: 'en', text: cues ? text : '', cues: lines });
     }
     return fail(res, 404, 'E_NOT_FOUND');
   });

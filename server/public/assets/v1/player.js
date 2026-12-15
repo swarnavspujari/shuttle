@@ -372,7 +372,8 @@ export function initPlayer(root, opts = {}) {
 
   // --- Captions -----------------------------------------------------------------------------
   let captionsOn = false;
-  const track = video.textTracks.length > 0 ? video.textTracks[0] : null;
+  // The captions track (a chapters track may follow it).
+  const track = Array.from(video.textTracks).find((t) => t.kind === 'captions' || t.kind === 'subtitles') || null;
   const renderCaptions = () => {
     let text = '';
     if (captionsOn && track && track.activeCues) {

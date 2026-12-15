@@ -114,6 +114,7 @@ test.describe('starting', () => {
     await page.getByRole('button', { name: 'Capture steps only' }).click();
     await expect.poll(() => sentMessages(page).then((m) => m.length)).toBeGreaterThan(0);
     const [message] = await sentMessages(page);
+    // The quick button never narrates (Narrate is a switch of the Steps only view).
     expect(message.options).toMatchObject({ kind: 'steps', source: null, camera: false, mic: false, captureSteps: true, countdown: false });
   });
 });

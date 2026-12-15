@@ -11,6 +11,8 @@
  * @typedef {{ apiVersion: 1, usage: Usage,
  *   ai: { secondsToday: number, dailySeconds: number, resetAt: string|number },
  *   limits: { partSize: number, maxDurationMs: number } }} Me
+ * @typedef {import('../shared/types.js').RetentionSettings} RetentionSettings
+ * @typedef {import('../shared/types.js').RetentionPreview} RetentionPreview
  * @typedef {{ uploadId: string, partSize: number }} UploadStart
  * @typedef {{ uploadId: string, state: 'open'|'complete'|'aborted',
  *   parts: { partNumber: number, etag: string, size: number }[] }} UploadInfo
@@ -83,6 +85,8 @@ export function parseUsage(v) {
     videos: int(o['videos'], 'usage.videos'),
     capBytes: int(o['capBytes'], 'usage.capBytes'),
     maxVideoBytes: int(o['maxVideoBytes'], 'usage.maxVideoBytes'),
+    // Only a server with the "remove videos after" rule (0.3) sends this.
+    ...(o['freeableBytes'] === undefined ? {} : { freeableBytes: int(o['freeableBytes'], 'usage.freeableBytes') }),
   };
 }
 
@@ -138,10 +142,43 @@ export function parseVideoInfo(v, serverOrigin) {
     expiresAt: strOrNull(o['expiresAt'], 'video.expiresAt'),
     allowDownload: bool(o['allowDownload'], 'video.allowDownload'),
     revoked: bool(o['revoked'], 'video.revoked'),
+    // Added by server 0.3: absent on 0.2, and then the pin and the "video removed" badge are not offered.
+    ...(o['keepMedia'] === undefined ? {} : { keepMedia: bool(o['keepMedia'], 'video.keepMedia') }),
+    ...(o['mediaRemovedAt'] === undefined ? {} : { mediaRemovedAt: strOrNull(o['mediaRemovedAt'], 'video.mediaRemovedAt') }),
     viewCount: int(o['viewCount'], 'video.viewCount'),
     createdAt: str(o['createdAt'], 'video.createdAt'),
     updatedAt: str(o['updatedAt'], 'video.updatedAt'),
   };
+}
+
+/**
+ * The owner's "remove videos after" setting (contracts 10.3).
+ * @param {unknown} v
+ * @returns {RetentionSettings}
+ */
+export function parseSettings(v) {
+  const o = obj(v, 'settings');
+  return { removeMediaAfterDays: retentionDays(o['removeMediaAfterDays'], 'settings.removeMediaAfterDays') };
+}
+
+/**
+ * What a rule would remove now (contracts 10.3, `GET /api/settings/preview`).
+ * @param {unknown} v
+ * @returns {RetentionPreview}
+ */
+export function parsePreview(v) {
+  const o = obj(v, 'preview');
+  return {
+    removeMediaAfterDays: retentionDays(o['removeMediaAfterDays'], 'preview.removeMediaAfterDays'),
+    videos: int(o['videos'], 'preview.videos'),
+    bytes: int(o['bytes'], 'preview.bytes'),
+  };
+}
+
+/** @param {unknown} v @param {string} what @returns {import('../shared/types.js').RetentionDays} */
+function retentionDays(v, what) {
+  need(v === null || v === 30 || v === 90 || v === 365, `${what} must be 30, 90, 365 or null`);
+  return /** @type {import('../shared/types.js').RetentionDays} */ (v);
 }
 
 /**

@@ -19,18 +19,19 @@ async function activeName(page) {
   });
 }
 
-test('focus order follows the spec: header, source, camera, mic, steps, Record, steps only, footer', async ({ context, extensionId }) => {
+test('focus order follows the spec: header, hint, source, camera, mic, steps, Record, steps only, footer', async ({ context, extensionId }) => {
   const page = await openPage(context, extensionId, POPUP);
   await expect(page.getByRole('button', { name: 'Record this tab' })).toBeFocused();
   await page.getByRole('button', { name: 'Library' }).focus();
   const order = [await activeName(page)];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 11; i++) {
     await page.keyboard.press('Tab');
     order.push(await activeName(page));
   }
   expect(order).toEqual([
     'Library',
     'Settings',
+    'Dismiss hint', // the one-time Steps + narration hint
     'This tab', // the source group is one tab stop
     'Choose camera',
     'Camera',
@@ -97,9 +98,14 @@ test('accessibility tree of the ready state', async ({ context, extensionId }) =
   await expect(page.locator('body')).toMatchAriaSnapshot(`
     - banner:
       - text: Shuttle
+      - radiogroup "What to capture":
+        - radio "Video" [checked]
+        - radio "Steps only"
       - button "Library"
       - button "Settings"
     - main:
+      - text: "Steps + narration use about a tenth of the storage of a video"
+      - button "Dismiss hint"
       - radiogroup "What to record":
         - radio "This tab" [checked]
         - radio "Screen or window"

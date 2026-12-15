@@ -91,6 +91,24 @@ test('pattern.json shape', () => {
   for (const b of bads) assert.throws(() => checkPattern(JSON.stringify(b)), BadRequest);
 });
 
+test('pattern.json author fields: section, note, said', () => {
+  const pattern = (/** @type {object} */ extra) => JSON.stringify({
+    schema: 'shuttle.pattern', schemaVersion: 1,
+    steps: [{ instruction: 'Click "Save".', screenshot: null, ...extra }],
+  });
+  // Old Patterns (no keys), null and the longest allowed values are accepted.
+  for (const extra of [{}, { section: null, note: null, said: null }, { section: 'S'.repeat(80), note: 'n'.repeat(500), said: 's'.repeat(600) },
+    { note: 'two\nlines', said: '\u{1F600}'.repeat(600) }]) {
+    assert.deepEqual(checkPattern(pattern(extra)), { stepCount: 1 });
+  }
+  const bads = [
+    { section: 5 }, { note: ['x'] }, { said: {} }, { section: true },
+    { section: 'S'.repeat(81) }, { note: 'n'.repeat(501) }, { said: 's'.repeat(601) },
+    { section: '' }, { note: '' }, { said: '' },
+  ];
+  for (const extra of bads) assert.throws(() => checkPattern(pattern(extra)), BadRequest, JSON.stringify(extra).slice(0, 40));
+});
+
 test('LinkKey, expiry, title, ints, media types', () => {
   const key = { salt: 'A'.repeat(22), iterations: 600000, key: 'B'.repeat(43) };
   assert.deepEqual(validLinkKey(key), key);

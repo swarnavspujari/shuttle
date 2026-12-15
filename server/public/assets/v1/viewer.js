@@ -441,6 +441,109 @@ function initSteps(video) {
   });
 }
 
+/**
+ * The chapter list under the player: a click seeks and plays (the link's own jump to the section
+ * is for a page without JavaScript), and the chapter being played is marked.
+ * @param {HTMLVideoElement|null} video
+ */
+function initChapters(video) {
+  const links = $$('[data-chapter]');
+  if (links.length === 0) return;
+  const times = links.map((l) => Number(l.dataset.ms) || 0);
+  for (const link of links) {
+    link.addEventListener('click', (e) => {
+      if (!video) return;
+      e.preventDefault();
+      video.currentTime = (Number(link.dataset.ms) || 0) / 1000;
+      void video.play().catch(() => {});
+    });
+  }
+  if (!video) return;
+  /** @type {HTMLElement|null} */
+  let current = null;
+  video.addEventListener('timeupdate', () => {
+    const ms = video.currentTime * 1000;
+    let idx = -1;
+    for (let i = 0; i < times.length && times[i] <= ms + 1; i++) idx = i;
+    const next = idx >= 0 ? links[idx] : null;
+    if (next === current) return;
+    if (current) current.removeAttribute('aria-current');
+    current = next;
+    if (current) current.setAttribute('aria-current', 'time');
+  });
+}
+
+/**
+ * Resolves when every image has loaded or failed, or after `ms`.
+ * @param {HTMLImageElement[]} imgs
+ * @param {number} ms
+ */
+function imagesLoaded(imgs, ms) {
+  const pending = imgs
+    .filter((i) => !i.complete)
+    .map(
+      (i) =>
+        new Promise((resolve) => {
+          i.addEventListener('load', resolve, { once: true });
+          i.addEventListener('error', resolve, { once: true });
+        }),
+    );
+  if (pending.length === 0) return Promise.resolve();
+  return Promise.race([Promise.all(pending), new Promise((resolve) => setTimeout(resolve, ms))]);
+}
+
+/**
+ * "Print or save as PDF". The printout needs every picture and the steps, so before it starts
+ * (this button, or the browser's own Print) pictures that wait to be scrolled to load now and the
+ * hidden steps tab shows; both are put back afterwards.
+ */
+function initPrint() {
+  /** @type {(() => void)[]} */
+  const restore = [];
+  let prepared = false;
+  /** @returns {HTMLImageElement[]} the pictures of the steps */
+  const stepImages = () => /** @type {HTMLImageElement[]} */ ($$('[data-steps] img'));
+  const prepare = () => {
+    if (prepared) return;
+    prepared = true;
+    for (const img of stepImages()) {
+      if (img.loading !== 'lazy') continue;
+      img.loading = 'eager';
+      restore.push(() => {
+        img.loading = 'lazy';
+      });
+    }
+    for (const panel of $$('[data-panel="steps"][hidden]')) {
+      panel.hidden = false;
+      restore.push(() => {
+        panel.hidden = true;
+      });
+    }
+  };
+  const undo = () => {
+    for (const f of restore.splice(0)) f();
+    prepared = false;
+  };
+  window.addEventListener('beforeprint', prepare);
+  window.addEventListener('afterprint', undo);
+  for (const b of $$('[data-print]')) {
+    b.addEventListener('click', async () => {
+      if (b.getAttribute('aria-busy') === 'true') return;
+      prepare();
+      // The browser prints what is loaded when its dialog opens: give the pictures a moment.
+      b.setAttribute('aria-busy', 'true');
+      /** @type {HTMLButtonElement} */ (b).disabled = true;
+      try {
+        await imagesLoaded(stepImages(), 5000);
+      } finally {
+        /** @type {HTMLButtonElement} */ (b).disabled = false;
+        b.removeAttribute('aria-busy');
+      }
+      window.print();
+    });
+  }
+}
+
 function initCopyForAi() {
   const base = slugPath();
   for (const b of $$('[data-copy-ai]')) {
@@ -573,6 +676,8 @@ function initViewer() {
   initTabs();
   initTranscript(video);
   initSteps(video);
+  initChapters(video);
+  initPrint();
   initCopyForAi();
   initKeys();
   if (video) video.addEventListener('play', countView, { once: true });

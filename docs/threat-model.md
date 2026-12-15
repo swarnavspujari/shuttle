@@ -88,6 +88,7 @@ acceptance criteria from [product/user-stories.md](product/user-stories.md) or a
 | T-29 | A01 | Server-only metadata (titles) shown to someone using the owner's unlocked computer | Out of scope (local access); the library needs the owner's Chrome profile | Documented |
 | T-30 | A08 Software and data integrity failures | A security fix to `viewer.js` never reaches viewers whose browsers cached the old file for a year (`immutable`) (security review L3) | Viewer assets are served at `/assets/{hash}/…`, where the hash covers every file in `server/public/assets/v1` (written by `scripts/sync-ui.mjs` into `src/viewer/asset-version.js`); pages are `no-store`, so they always name the current hash; any other version in the path, including the old `/assets/v1/`, is a 404 | `assets.test.js` "L3"; `sync-ui.test.js` (the generated hash matches the files; it changes when any file does) |
 | T-31 | A02 | A leaked `COOKIE_SECRET` or `PASSWORD_PEPPER` stays useful forever | `npm run setup -- --rotate-cookie-key` makes a new cookie key (everyone who unlocked a link must type the password again); `npm run setup -- --rotate-pepper` makes a new pepper and warns first that every link password stops working until it is set again | `setup.test.js` (option parsing, which secrets each option replaces, warning text) |
+| T-32 | A04 Insecure design | "Check steps" runs a script in a page the owner picked (a hostile page could try to feed it data or use it) | The script is injected on demand by the service worker from a user click on the review page (`chrome.scripting`, isolated world, never `MAIN`); it has no message listener, sends nothing and returns only counts and its own address; it never clicks, types, focuses, scrolls or writes to the page, except one transient outline (a single element with a closed shadow root, removed after 2.5 s, on scroll, or on leaving the page); only the owner's review page can send `sw/check-step` (exact fields, at most 5 selectors); selectors are matched as data, never run; frame addresses are read to find the frame and are not kept; the result lives in the panel and is never stored or sent; access is asked from a click, only for the sites the Pattern visits (inside the optional all-pages access) | `sw-check.test.js`; `check-parity.test.js` (no click, no scroll, no writes); `protocol.test.js` "sw/check-step"; e2e `replay-check.spec.js` (the page saw no events from the check) |
 
 ## 5. Residual risks (accepted for v0.1)
 - R-1 Video frames and spoken words are not redacted (T-13). Mitigation path: later release (auto-blur
@@ -108,7 +109,8 @@ acceptance criteria from [product/user-stories.md](product/user-stories.md) or a
   the policy lint and the origin-locked client are the real fence.
 - R-8 If the owner declines all-pages access, in tab mode the camera bubble, controls and step capture
   are missing on other sites until the popup is opened (contracts 3.6). The choice is the owner's,
-  explained in plain words once.
+  explained in plain words once. "Check steps" (review page) asks for the same optional access, from a
+  click and only for the sites the Pattern visits; without it the check cannot look at other sites (T-32).
 - R-11 The camera bubble iframe carries `allow="camera *"`. The narrower `allow="camera"` (the
   frame's src origin only) does not work: with `use_dynamic_url` the frame does not run under its
   src origin, and the camera stays blocked (checked by `e2e/page-ui.spec.js` "the camera plays

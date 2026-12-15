@@ -186,3 +186,50 @@ test('the Steps tab counts what the Pattern counts: steps in a trimmed part are 
   await expect(page.getByRole('listitem')).toHaveCount(5);
   await expect(page.locator('.n-badge-warn', { hasText: 'cut' })).toHaveCount(2);
 });
+
+test('narrated steps: a Transcript tab beside the steps, lines show times and do not seek (no video)', async ({ context, extensionId, serviceWorker }) => {
+  await installFakeBackground(serviceWorker);
+  const { page } = await openReviewScene(context, extensionId, {
+    steps: true,
+    video: { kind: 'steps', source: null, mimeType: null, finalEditsVersion: -1 },
+  });
+  await expect(page.locator('video')).toHaveCount(0);
+  const transcript = page.getByRole('tab', { name: 'Transcript' });
+  await expect(transcript).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Steps/ })).toHaveAttribute('aria-selected', 'true');
+  await transcript.click();
+  const line = page.locator('.rv-tline-static', { hasText: 'Give it a name' });
+  await expect(line).toBeVisible();
+  await expect(line.locator('.n-tline-time')).toHaveText('0:03');
+  // A line is text, not a button that seeks.
+  await expect(page.getByRole('button', { name: /^0:03\s*Give it a name/ })).toHaveCount(0);
+  // Search and copy still work.
+  const search = page.getByRole('searchbox', { name: 'Search transcript' });
+  await search.fill('bucket');
+  await expect(page.locator('.rv-lines mark')).toHaveCount(3);
+});
+
+test('a typed note and section heading are saved while typing, and when the page goes away', async ({ context, extensionId, serviceWorker }) => {
+  await installFakeBackground(serviceWorker);
+  const { page, video } = await openReviewScene(context, extensionId, { server: true, steps: true });
+  await page.getByRole('tab', { name: /Steps/ }).click();
+  await page.getByRole('button', { name: /^Step 2: / }).click();
+
+  // A pause in typing saves the note; the field keeps its focus and its text.
+  const note = page.getByRole('textbox', { name: 'Note' });
+  await note.fill('Wait for the page to load');
+  await expect.poll(async () => (await stepsInDb(page, video.id))[1]?.note, { timeout: 3000 }).toBe('Wait for the page to load');
+  await expect(note).toBeFocused();
+
+  // The tab closes right after typing: pagehide saves what is typed.
+  await note.fill('Wait for the page to load, then click Next');
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await expect.poll(async () => (await stepsInDb(page, video.id))[1]?.note, { timeout: 600 }).toBe('Wait for the page to load, then click Next');
+
+  // The same for a section heading (a trailing space is not eaten while typing).
+  await page.getByRole('button', { name: 'Add section above' }).click();
+  const heading = page.getByRole('textbox', { name: /^Section heading above step 2/ });
+  await heading.pressSequentially('Sign in ');
+  await expect.poll(async () => (await stepsInDb(page, video.id))[1]?.section, { timeout: 3000 }).toBe('Sign in');
+  await expect(heading).toHaveValue('Sign in ');
+});

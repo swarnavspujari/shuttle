@@ -11,7 +11,7 @@ const TRIM = { trimStartMs: 2000, trimEndMs: null, cuts: [] };
 const CUT = { trimStartMs: 2000, trimEndMs: null, cuts: [{ startMs: 3000, endMs: 4000 }] };
 
 /**
- * @param {{ remote?: boolean, status?: string, noticeShown?: boolean }} [o]
+ * @param {{ remote?: boolean, status?: string, noticeShown?: boolean, removedAt?: string }} [o]
  */
 function scene(o = {}) {
   /** @type {any} */
@@ -26,7 +26,7 @@ function scene(o = {}) {
   let n = 0;
   const api = {
     /** @param {string} id */
-    getVideo: async (id) => (calls.push(['getVideo', id]), { status: o.status ?? 'ready' }),
+    getVideo: async (id) => (calls.push(['getVideo', id]), { status: o.status ?? 'ready', mediaRemovedAt: o.removedAt ?? null }),
     /** @param {string} id @param {any} body */
     startUpload: async (id, body) => (calls.push(['startUpload', id, body]), { uploadId: `u_${++n}` }),
     /** @param {string} id @param {string} uploadId */
@@ -78,4 +78,22 @@ test('T-15: a video without a link is left alone', async () => {
   assert.equal(await s.served.update(TRIM), 'none');
   assert.deepEqual(s.calls, []);
   assert.equal(s.rec().cutNoticeShown, false);
+});
+
+test('retention: a video the server removed opens no hiding upload; the page says once that edits stay here', async () => {
+  const s = scene({ removedAt: '2026-01-01T00:00:00.000Z' });
+  assert.equal(await s.served.update(TRIM), 'removed');
+  assert.deepEqual(s.calls, [['getVideo', 'v_1']]);
+  assert.equal(s.rec().remote.hide ?? null, null);
+  assert.equal(s.rec().removedNoticeShown, true);
+  // More edits: nothing is asked of the server again, and the notice is not repeated.
+  assert.equal(await s.served.update(CUT), 'none');
+  assert.equal(s.calls.length, 1);
+});
+
+test('retention: the notice for a removed video is said once per video, not once per page', async () => {
+  const s = scene({ removedAt: '2026-01-01T00:00:00.000Z' });
+  await s.served.update(TRIM);
+  const again = createServedCopy({ videoId: 'v_1', db: { getVideo: async () => structuredClone(s.rec()), updateVideo: async (_i, fn) => fn(structuredClone(s.rec())) }, getApi: async () => ({ getVideo: async () => ({ status: 'ready', mediaRemovedAt: 'x' }), startUpload: async () => ({ uploadId: 'u' }), abortUpload: async () => undefined }), hasChanges });
+  assert.equal(await again.update(TRIM), 'none');
 });

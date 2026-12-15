@@ -12,6 +12,7 @@ import { editedDuration, hasChanges, hasCuts, keptRanges } from '../lib/edits.js
 import { buildPattern, patternSteps, screenshotName, serializePattern } from '../lib/pattern.js';
 import { renderPatternMarkdown } from '../lib/pattern-md.js';
 import { renderAiText } from '../lib/ai-text.js';
+import { narrationKey, publishPlan, redactionKey } from '../lib/publish-plan.js';
 import { serverLinkOrNull } from '../lib/urls.js';
 import { mapTranscript, stitchSegments, toVtt } from '../lib/transcript.js';
 import * as db from '../store/db.js';
@@ -404,6 +405,15 @@ export function createHandlers({ queue }) {
       if (hide && rec.finalEditsVersion < hide.minVersion) return;
       const file = await opfs.getFile(rec.id, finalName(rec));
       if (!file) return;
+      // The server removed the file to save space (contracts 10.8): sending it again would only be
+      // deleted by the next run of the rule. A removed video stays removed; the edits stay here.
+      if ((await client.getVideo(rec.id)).mediaRemovedAt) {
+        await db.updateVideo(rec.id, (r) => ({
+          ...r,
+          remote: r.remote ? { ...r.remote, sentEditsVersion: rec.finalEditsVersion, hide: null } : null,
+        }));
+        return;
+      }
       const upload = await client.startUpload(rec.id, { mimeType: finalContainer(rec), hidePrevious: hasCuts(rec.edits) || hide !== null });
       // Starting this upload closed the hiding one; this one keeps the copy hidden until it completes.
       await db.updateVideo(rec.id, (r) => ({ ...r, remote: r.remote ? { ...r.remote, finalUploadId: upload.uploadId, hide: null } : null }));
@@ -461,7 +471,7 @@ export function createHandlers({ queue }) {
       const client = await api();
       const rec = await video(job.videoId);
       if (!rec.remote) return;
-      const remote = /** @type {NonNullable<VideoRecord['remote']> & { sentTitle?: string, sentSteps?: number, sentPoster?: boolean, sentStepsEdits?: string, sentAi?: boolean, sentSegmentCuts?: string, sentText?: string }} */ (rec.remote);
+      const remote = /** @type {NonNullable<VideoRecord['remote']> & { sentTitle?: string, sentSteps?: number, sentPoster?: boolean, sentStepsEdits?: string, sentAi?: boolean, sentSegmentCuts?: string, sentText?: string, sentTranscript?: string, sentRedaction?: string }} */ (rec.remote);
       if (remote.sentTitle !== rec.title) await client.updateVideo(rec.id, { title: rec.title });
       const steps = await db.getSteps(rec.id);
       // Steps inside a trimmed or cut part are not published (T-15), nor navigations a step caused;
@@ -477,11 +487,19 @@ export function createHandlers({ queue }) {
       // What the Pattern's text says besides the steps: a rename, a new goal, a new link or a
       // password change re-renders it even when no version bump reached this job.
       const sentText = JSON.stringify([rec.title, rec.goal ?? '', link, locked]);
-      const stepsChanged =
-        rec.sentPatternVersion !== rec.patternVersion ||
-        sentSteps !== published.length ||
-        (remote.sentStepsEdits ?? '') !== stepsEdits ||
-        (remote.sentText ?? '') !== sentText;
+      // The narration that goes into the steps (`said`): a transcript that arrives (or grows, or is
+      // mapped again after an edit) after the Pattern was sent changes pattern.json and pattern.md
+      // even though no step did; so does a change of the "hide" settings (publish-plan.js).
+      const sentTranscript = narrationKey(transcript);
+      // Spoken words, notes and headings are hidden like typed values, with the settings (the
+      // offscreen document has no `chrome.storage`, so the same two settings are kept in IndexedDB).
+      const redaction = await currentRedaction();
+      const sentRedaction = redactionKey(redaction);
+      const plan = publishPlan(
+        { patternVersion: rec.sentPatternVersion, steps: sentSteps, edits: remote.sentStepsEdits ?? '', text: remote.sentText ?? '', narration: remote.sentTranscript ?? '', redaction: remote.sentRedaction },
+        { patternVersion: rec.patternVersion, steps: published.length, edits: stepsEdits, text: sentText, narration: sentTranscript, redaction: sentRedaction },
+      );
+      const stepsChanged = plan.pictures;
       const pattern =
         published.length > 0
           ? buildPattern({
@@ -494,9 +512,11 @@ export function createHandlers({ queue }) {
               browser: browserName(),
               link,
               durationMs,
+              transcript,
+              redaction,
             })
           : null;
-      if (stepsChanged) {
+      if (plan.pattern) {
         if (pattern) {
           await client.putFile(rec.id, 'pattern.json', new Blob([serializePattern(pattern)], { type: 'application/json' }), 'application/json');
           await client.putFile(rec.id, 'pattern.md', new Blob([renderPatternMarkdown(pattern)], { type: 'text/markdown' }), 'text/markdown');
@@ -505,6 +525,8 @@ export function createHandlers({ queue }) {
           await client.deleteFile(rec.id, 'pattern.json');
           await client.deleteFile(rec.id, 'pattern.md');
         }
+      }
+      if (stepsChanged) {
         for (const [i, step] of published.entries()) {
           const shot = step.shotFile ? await opfs.getFile(rec.id, `steps/${step.shotFile}`) : null;
           if (shot) await client.putFile(rec.id, screenshotName(i + 1), shot, 'image/webp');
@@ -544,7 +566,7 @@ export function createHandlers({ queue }) {
         ...r,
         sentPatternVersion: rec.patternVersion,
         remote: r.remote
-          ? { ...r.remote, sentTitle: rec.title, sentSteps: published.length, sentStepsEdits: stepsEdits, sentPoster: Boolean(poster), sentAi: sendsAi, sentSegmentCuts: removedKey, sentText }
+          ? { ...r.remote, sentTitle: rec.title, sentSteps: published.length, sentStepsEdits: stepsEdits, sentPoster: Boolean(poster), sentAi: sendsAi, sentSegmentCuts: removedKey, sentText, sentTranscript, sentRedaction }
           : null,
       }));
     },
@@ -561,6 +583,17 @@ export function createHandlers({ queue }) {
       const client = await api();
       await client.deleteVideo(job.videoId);
     },
+  };
+}
+
+/**
+ * @returns {Promise<{ hideEmails: boolean, words: string[] }>} The "hide emails" and "also hide"
+ *   settings as the offscreen document can read them (IndexedDB); emails are hidden when unknown.
+ */
+async function currentRedaction() {
+  return {
+    hideEmails: (await db.getHideEmails().catch(() => null)) ?? true,
+    words: (await db.getHideWords().catch(() => null)) ?? [],
   };
 }
 
@@ -584,9 +617,34 @@ async function queueStoredChanges(queue, videoId, { retryFailed }) {
     }
     if ((await db.listPending(rec.id)).length > 0) await queue.queue(rec.id, 'patch');
     const remote = /** @type {any} */ (rec.remote);
-    if (remote && (rec.sentPatternVersion !== rec.patternVersion || remote.sentTitle !== rec.title)) {
+    if (remote && (rec.sentPatternVersion !== rec.patternVersion || remote.sentTitle !== rec.title || (await hideChanged(rec)))) {
       await queue.queue(rec.id, 'publish');
     }
+  }
+}
+
+/**
+ * A Pattern that was sent with other "hide" settings is sent again (only the Pattern files:
+ * `publishPlan`). A Pattern sent by an older version has no key and waits for its next publish.
+ * @param {import('../shared/types.js').VideoRecord} rec
+ * @returns {Promise<boolean>}
+ */
+async function hideChanged(rec) {
+  const remote = /** @type {any} */ (rec.remote);
+  return Boolean(remote && (remote.sentSteps ?? 0) > 0 && typeof remote.sentRedaction === 'string' && remote.sentRedaction !== redactionKey(await currentRedaction()));
+}
+
+/**
+ * `off/hide-changed` (Options saved "hide emails" or "also hide"): queues `publish` for the videos
+ * whose sent Pattern files were made with other settings, and runs it. It never aborts or
+ * re-queues a render and never retries a failed job.
+ * @param {JobQueue} queue
+ * @returns {Promise<void>}
+ */
+export async function hideSettingsChanged(queue) {
+  for (const rec of await db.listVideos()) {
+    if (rec.state === 'recording' || !rec.remote || !(await hideChanged(rec))) continue;
+    await queue.queue(rec.id, 'publish');
   }
 }
 

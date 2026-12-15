@@ -77,6 +77,8 @@ const S = {
   view: 'ready',
   /** @type {'video'|'steps'} */
   pendingKind: 'video',
+  /** The pending steps capture narrates (started from the Steps only view, where Narrate shows). */
+  pendingNarrate: false,
   starting: false,
   /** @type {boolean} */
   silent: false,
@@ -140,7 +142,7 @@ function focusSoon(el) {
 // Live microphone and camera
 
 async function syncMic() {
-  const wanted = S.view === 'ready' && micActive();
+  const wanted = S.view === 'ready' && micActive() && (readyKind() === 'video' || S.serverOrigin !== null);
   const key = wanted ? (S.settings.micDeviceId ?? 'default') : '';
   if (key === live.micKey) return;
   live.micKey = key;
@@ -175,7 +177,7 @@ function setSilent(silent) {
 
 async function syncCamera() {
   const wanted =
-    S.view === 'ready' && S.camPerm === 'granted' &&
+    S.view === 'ready' && readyKind() === 'video' && S.camPerm === 'granted' &&
     ((source() === 'tab' && S.settings.cameraOn) || source() === 'camera');
   const key = wanted ? (S.settings.cameraDeviceId ?? 'default') : '';
   if (key === live.camKey) {
@@ -217,6 +219,9 @@ function stopAllInputs() {
 // ---------------------------------------------------------------------------------------------
 // Header, footer, notices
 
+/** Where the kind choice (Video, Steps only) sits: in the bar, so it costs no height. */
+const kindSlot = h('div', { class: 'pop-kind-slot' });
+
 function buildHeader() {
   return h(
     'header',
@@ -224,6 +229,7 @@ function buildHeader() {
     h('img', { class: 'n-glyph', src: '../../icons/logo.svg', alt: '' }),
     h('span', { class: 'n-appname' }, 'Shuttle'),
     h('span', { class: 'n-spacer' }),
+    kindSlot,
     h(
       'button',
       {
@@ -490,7 +496,8 @@ function cameraCircle() {
 /**
  * One device row: icon, device name with a menu, switch.
  * @param {{ kind: 'camera'|'mic', on: boolean, enabled: boolean, devices: Device[], selectedId: string|null,
- *   onToggle: (on: boolean) => void, onSelect: (id: string|null) => void, extra?: HTMLElement|null }} o
+ *   onToggle: (on: boolean) => void, onSelect: (id: string|null) => void, extra?: HTMLElement|null,
+ *   name?: string }} o `name` replaces "Microphone" (steps-only capture: "Narrate").
  */
 function deviceRow(o) {
   const isCam = o.kind === 'camera';
@@ -514,14 +521,14 @@ function deviceRow(o) {
     select.value = o.selectedId && devices.some((d) => d.id === o.selectedId) ? o.selectedId : (devices[0]?.id ?? '');
     middle = h('div', { class: 'pop-select-wrap' }, select);
   } else {
-    middle = h('span', { class: 'pop-off' }, o.enabled ? offLabel : isCam ? 'Camera' : 'Microphone');
+    middle = h('span', { class: 'pop-off' }, o.name ?? (o.enabled ? offLabel : isCam ? 'Camera' : 'Microphone'));
   }
   const toggle = /** @type {HTMLInputElement} */ (
     h('input', {
       type: 'checkbox',
       role: 'switch',
       class: 'n-switch',
-      'aria-label': isCam ? 'Camera' : 'Microphone',
+      'aria-label': o.name ?? (isCam ? 'Camera' : 'Microphone'),
       checked: o.on && o.enabled,
       disabled: !o.enabled,
       onchange: () => o.onToggle(toggle.checked),
@@ -531,7 +538,111 @@ function deviceRow(o) {
   return h('div', { class: 'pop-row', 'data-row': o.kind }, lead, h('div', { class: 'pop-mid' }, middle, showing ? (o.extra ?? null) : null), toggle);
 }
 
+/**
+ * The level meter and "We can't hear you" line under the microphone row (null when the mic is off).
+ * @param {boolean} locked
+ * @returns {HTMLElement|null}
+ */
+function micMeter(locked) {
+  if (!micActive() || locked) {
+    live.meter = null;
+    live.onSilence = null;
+    return null;
+  }
+  const meter = createMeter({ label: 'Microphone level' });
+  live.meter = meter;
+  const hint = h(
+    'p',
+    { class: 'pop-silence', hidden: true, 'data-silence': '' },
+    icon('warning', { size: 16 }),
+    h('span', {}, "We can't hear you. Check your microphone."),
+  );
+  live.onSilence = () => {
+    hint.hidden = !S.silent;
+    meter.el.hidden = S.silent;
+  };
+  return h('div', { class: 'pop-meter' }, meter.el, hint);
+}
+
 /** @typedef {{ el: HTMLElement, focus: HTMLElement|null, actions?: HTMLElement|null }} View */
+
+const KINDS = /** @type {const} */ ([
+  { id: 'video', label: 'Video' },
+  { id: 'steps', label: 'Steps only' },
+]);
+
+/** @returns {'video'|'steps'} What the popup is set up for: the last kind used (steps needs a tab). */
+function readyKind() {
+  return S.restricted ? 'video' : S.settings.lastKind;
+}
+
+/** @param {'video'|'steps'} current */
+function kindPicker(current) {
+  const group = h('div', { class: 'n-seg pop-kind', role: 'radiogroup', 'aria-label': 'What to capture' });
+  const choose = async (/** @type {'video'|'steps'} */ id) => {
+    if (id === current) return;
+    await change({ lastKind: id });
+    render();
+    focusSoon(kindSlot.querySelector('[role="radio"][aria-checked="true"]'));
+  };
+  for (const option of KINDS) {
+    const disabled = option.id === 'steps' && S.restricted;
+    group.append(
+      h(
+        'button',
+        {
+          type: 'button',
+          role: 'radio',
+          'aria-checked': String(option.id === current),
+          'aria-disabled': disabled ? 'true' : null,
+          tabindex: option.id === current ? '0' : '-1',
+          'data-kind': option.id,
+          onclick: () => {
+            if (!disabled) void choose(option.id);
+          },
+        },
+        option.label,
+      ),
+    );
+  }
+  group.addEventListener('keydown', (event) => {
+    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const other = KINDS.find((o) => o.id !== current);
+    if (other && !(other.id === 'steps' && S.restricted)) void choose(other.id);
+  });
+  return group;
+}
+
+/** @returns {HTMLElement|null} The one-time "Steps + narration" hint, until it is closed or a steps capture started. */
+function stepsHint() {
+  if (S.settings.stepsHintSeen) return null;
+  return h(
+    'div',
+    { class: 'pop-hint', 'data-hint': 'steps' },
+    icon('info', { size: 16 }),
+    h('span', {}, 'Steps + narration use about a tenth of the storage of a video'),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'n-iconbtn n-iconbtn-sm',
+        'aria-label': 'Dismiss hint',
+        title: 'Dismiss hint',
+        onclick: () => {
+          void change({ stepsHintSeen: true }).then(() => {
+            render();
+            // Not the primary button (that would jump): the next control after the hint, which
+            // is where Tab would have gone.
+            focusSoon(mainEl.querySelector('.pop-scroll [role="radio"][aria-checked="true"], .pop-scroll input, .pop-scroll select'));
+          });
+        },
+      },
+      icon('close', { size: 16 }),
+    ),
+  );
+}
 
 /** @returns {View} */
 function buildReady() {
@@ -563,6 +674,12 @@ function buildReady() {
   }
   frag.append(...stack.slice(0, stack.length));
 
+  const current = readyKind();
+  // The one-time hint is a short line under the bar; it waits while a notice already needs the room.
+  const hint = locked || notices.length > 0 || S.restricted ? null : stepsHint();
+  if (hint) frag.prepend(hint);
+  if (current === 'steps') return buildStepsReady(frag, locked);
+
   frag.append(sourcePicker(), previewEl());
 
   // Camera, microphone, Capture steps
@@ -591,26 +708,7 @@ function buildReady() {
     card.append(h('p', { class: 'pop-row-hint' }, 'Camera only needs the camera.'));
   }
 
-  /** @type {HTMLElement|null} */
-  let micExtra = null;
-  if (micActive() && !locked) {
-    const meter = createMeter({ label: 'Microphone level' });
-    live.meter = meter;
-    const hint = h(
-      'p',
-      { class: 'pop-silence', hidden: true, 'data-silence': '' },
-      icon('warning', { size: 16 }),
-      h('span', {}, "We can't hear you. Check your microphone."),
-    );
-    live.onSilence = () => {
-      hint.hidden = !S.silent;
-      meter.el.hidden = S.silent;
-    };
-    micExtra = h('div', { class: 'pop-meter' }, meter.el, hint);
-  } else {
-    live.meter = null;
-    live.onSilence = null;
-  }
+  const micExtra = micMeter(locked);
   const micRow = deviceRow({
     kind: 'mic',
     on: S.settings.micOn,
@@ -718,6 +816,77 @@ function buildReady() {
   return { el: frag, actions, focus: record };
 }
 
+/**
+ * The ready view for "Steps only": no video, so no source, preview or camera; the microphone is
+ * "Narrate" (heard for the transcript only).
+ * @param {HTMLElement} frag The view so far (notices and the kind picker).
+ * @param {boolean} locked The microphone permission is not settled.
+ * @returns {View}
+ */
+function buildStepsReady(frag, locked) {
+  const card = h('div', { class: 'pop-card' });
+  const hasServer = S.serverOrigin !== null;
+  const micRow = deviceRow({
+    kind: 'mic',
+    name: 'Narrate',
+    on: S.settings.micOn && hasServer,
+    enabled: !locked && S.micPerm === 'granted' && hasServer,
+    devices: S.devices.mics,
+    selectedId: S.settings.micDeviceId,
+    extra: hasServer ? micMeter(locked) : null,
+    onToggle: (on) => {
+      void change({ micOn: on }).then(() => render());
+    },
+    onSelect: (id) => {
+      void change({ micDeviceId: id }).then(() => syncMic());
+    },
+  });
+  if (!hasServer) {
+    live.meter = null;
+    live.onSilence = null;
+  }
+  card.append(
+    micRow,
+    h(
+      'p',
+      { class: 'pop-row-hint', 'data-hint': 'narrate' },
+      hasServer ? 'Narrate (audio is used for the transcript only)' : 'Narrate needs your server, which writes the transcript. Set one up to use it.',
+    ),
+  );
+  frag.append(
+    h('p', { class: 'pop-row-hint' }, 'Captures every click as a step-by-step guide. No video is saved.'),
+    card,
+  );
+  const noServerOrMic = !(micActive() && hasServer);
+  const primary = /** @type {HTMLButtonElement} */ (
+    h(
+      'button',
+      {
+        type: 'button',
+        id: 'pop-record',
+        class: 'n-btn n-btn-lg n-btn-block n-btn-primary',
+        'data-kind': 'steps',
+        disabled: S.starting,
+        onclick: () => void onRecord('steps', true),
+      },
+      icon('steps'),
+      h('span', {}, noServerOrMic ? 'Capture steps' : 'Capture steps and narrate'),
+    )
+  );
+  const actions = h(
+    'div',
+    { class: 'pop-actions' },
+    primary,
+    h(
+      'button',
+      { type: 'button', class: 'n-btn n-btn-quiet n-btn-sm pop-steps-only', 'data-kind': 'video', onclick: () => void onRecord('video') },
+      icon('record'),
+      'Record video instead',
+    ),
+  );
+  return { el: frag, actions, focus: primary };
+}
+
 // ---------------------------------------------------------------------------------------------
 // One-time all-pages ask (1.8)
 
@@ -736,7 +905,7 @@ function buildAsk() {
             await saveSettings({ allSitesAsked: true });
             S.settings.allSitesAsked = true;
             S.granted = await answer.catch(() => false);
-            await begin(S.pendingKind);
+            await begin(S.pendingKind, S.pendingNarrate);
           })();
         },
       },
@@ -763,7 +932,7 @@ function buildAsk() {
           void (async () => {
             await saveSettings({ allSitesAsked: true });
             S.settings.allSitesAsked = true;
-            await begin(S.pendingKind);
+            await begin(S.pendingKind, S.pendingNarrate);
           })();
         },
       },
@@ -882,10 +1051,15 @@ function buildRecording(initial) {
 // ---------------------------------------------------------------------------------------------
 // Starting a recording
 
-/** @param {'video'|'steps'} kind */
-async function onRecord(kind) {
+/**
+ * @param {'video'|'steps'} kind
+ * @param {boolean} [narrate] Steps only: use the microphone (only the Steps only view, where the
+ *   Narrate switch shows, asks for it; the quick button of the video view never does).
+ */
+async function onRecord(kind, narrate = false) {
   const mode = source();
   S.pendingKind = kind;
+  S.pendingNarrate = narrate;
   if (
     needsAllSitesAsk({
       kind,
@@ -901,16 +1075,22 @@ async function onRecord(kind) {
     announce('Shuttle asks one question before recording');
     return;
   }
-  await begin(kind);
+  await begin(kind, narrate);
 }
 
-/** @param {'video'|'steps'} kind */
-async function begin(kind) {
+/** @param {'video'|'steps'} kind @param {boolean} [narrate] */
+async function begin(kind, narrate = false) {
   if (S.starting) return;
   S.starting = true;
   S.view = 'ready';
   try {
     const options = toRecOptions(S.settings, kind);
+    // Remember the kind (the popup preselects it next time); a steps capture ends the one-time hint.
+    await change(kind === 'steps' ? { lastKind: kind, stepsHintSeen: true } : { lastKind: kind });
+    if (kind === 'steps') {
+      // Narration needs the Narrate switch on, the microphone allowed and a server to write the transcript.
+      options.mic = narrate && micActive() && S.serverOrigin !== null;
+    }
     if (kind === 'video') {
       options.source = source();
       options.camera = options.source === 'camera' ? true : S.settings.cameraOn && S.camPerm === 'granted';
@@ -964,6 +1144,7 @@ function render() {
   } else {
     built = buildReady();
   }
+  kindSlot.replaceChildren(...(S.view === 'ready' ? [kindPicker(readyKind())] : []));
   mainEl.replaceChildren(h('div', { class: 'pop-scroll' }, built.el), ...(built.actions ? [built.actions] : []));
   live.onSilence?.();
   renderFooter();

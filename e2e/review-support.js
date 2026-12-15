@@ -292,6 +292,9 @@ export const FAKE_OWNER_KEY = `shk_${'A'.repeat(43)}`;
  * @property {boolean} offline Connections are refused.
  * @property {Record<string, any>} videos VideoInfo by id.
  * @property {{ method: string, path: string, body: any }[]} requests
+ * @property {{ removeMediaAfterDays: number|null, preview: Record<string, { videos: number, bytes: number }>, previewDelayMs?: number }} [settings]
+ *   Set it to pretend to be a 0.3 server with the "remove videos after" rule; without it
+ *   `/api/settings` answers 404, like a 0.2 server.
  */
 
 /** @type {WeakMap<import('@playwright/test').BrowserContext, FakeServerState>} */
@@ -345,6 +348,17 @@ export async function connectFakeServer(page, videos, o = {}) {
           limits: { partSize: 8_388_608, maxDurationMs: 7_200_000 },
         });
       }
+      if (url.pathname === '/api/settings' || url.pathname === '/api/settings/preview') {
+        if (!st.settings) return send(404, { error: { code: 'E_NOT_FOUND', message: 'Not found' } });
+        st.requests.push({ method, path: url.pathname + url.search, body });
+        if (url.pathname === '/api/settings/preview') {
+          const days = url.searchParams.get('days') ?? '';
+          if (st.settings.previewDelayMs) await new Promise((done) => setTimeout(done, st.settings?.previewDelayMs));
+          return send(200, { removeMediaAfterDays: Number(days), ...(st.settings.preview[days] ?? { videos: 0, bytes: 0 }) });
+        }
+        if (method === 'PATCH') st.settings.removeMediaAfterDays = body.removeMediaAfterDays;
+        return send(200, { removeMediaAfterDays: st.settings.removeMediaAfterDays });
+      }
       if (!url.pathname.startsWith('/api/videos')) return send(404, { error: { code: 'E_NOT_FOUND', message: 'Not found' } });
       st.requests.push({ method, path: url.pathname, body });
       if (parts.length === 0 && method === 'GET') {
@@ -364,6 +378,7 @@ export async function connectFakeServer(page, videos, o = {}) {
         if (body && 'password' in body) v.hasPassword = body.password !== null;
         if (body && 'expiresAt' in body) v.expiresAt = body.expiresAt;
         if (body && 'allowDownload' in body) v.allowDownload = body.allowDownload;
+        if (body && 'keepMedia' in body) v.keepMedia = body.keepMedia;
         return send(200, v);
       }
       if (parts[1] === 'revoke' && method === 'POST') {

@@ -1,0 +1,1209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Shuttle SOP Benchmark — Operations Console</title>
+  <style>
+    :root {
+      --bg: #f6f8fa;
+      --surface: #ffffff;
+      --surface-alt: #f1f5f9;
+      --border: #d8dee4;
+      --border-subtle: #e5e9ef;
+      --text: #111827;
+      --muted: #4b5563;
+      --faint: #6b7280;
+      --accent: #2357c4;
+      --accent-soft: #e8f0fe;
+      --ok: #0f766e;
+      --ok-bg: #e6f7f5;
+      --warn: #b45309;
+      --warn-bg: #fef3c7;
+      --danger: #b91c1c;
+      --danger-bg: #fee2e2;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: "Cascadia Code", Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top bar (y: 0..48) */
+    .topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 48px;
+      background: #0f172a;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      padding: 0 20px 0 48px;
+      gap: 18px;
+      border-bottom: 1px solid #1e293b;
+      z-index: 20;
+    }
+
+    /* Exact 24x24 sync marker at (12, 12) -> center (24, 24). Blue before t=0, orange from t=0. */
+    #sync-marker {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      width: 24px;
+      height: 24px;
+      border-radius: 3px;
+      background: #003cf0;
+      z-index: 100;
+    }
+    #sync-marker.live {
+      background: #f03c00;
+    }
+
+    .brand {
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.01em;
+    }
+    .crumb {
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .crumb strong { color: #e2e8f0; font-weight: 600; }
+    .top-spacer { flex: 1; }
+    .top-search {
+      width: 340px;
+      height: 28px;
+      border-radius: 5px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #cbd5e1;
+      padding: 0 10px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .top-kbd {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: #94a3b8;
+      border: 1px solid #475569;
+      border-radius: 3px;
+      padding: 0 4px;
+    }
+    .top-meta {
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    .env-pill {
+      font-size: 11px;
+      font-weight: 600;
+      background: #1d4ed8;
+      color: #fff;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    /* Left sidebar (x: 0..220, y: 48..1080) */
+    .sidebar {
+      position: fixed;
+      top: 48px;
+      left: 0;
+      width: 220px;
+      height: 1032px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .nav-section {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--faint);
+      padding: 10px 10px 4px;
+    }
+    .nav-item {
+      padding: 6px 10px;
+      border-radius: 5px;
+      font-size: 12.5px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .nav-item.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .nav-item.hover {
+      background: #eef2f7;
+      color: var(--text);
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+    .nav-count {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--faint);
+      background: var(--surface-alt);
+      padding: 1px 6px;
+      border-radius: 999px;
+    }
+    .sidebar-foot {
+      margin-top: auto;
+      border-top: 1px solid var(--border-subtle);
+      padding: 10px 8px 2px;
+      font-size: 11.5px;
+      color: var(--faint);
+      line-height: 1.45;
+    }
+    .sidebar-foot code {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text);
+    }
+
+    /* Main content pane (x: 220..1920, y: 48..1080) */
+    .main {
+      position: fixed;
+      top: 48px;
+      left: 220px;
+      width: 1700px;
+      height: 1032px;
+      padding: 20px 28px;
+      overflow: hidden;
+    }
+    .view { display: none; height: 100%; }
+    .view.active { display: flex; flex-direction: column; }
+
+    .view-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+      flex-shrink: 0;
+    }
+    .view-head h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .view-sub {
+      margin: 2px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .btn-row { display: flex; gap: 8px; }
+    .btn {
+      font: 600 12.5px/1 var(--sans);
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+    }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn.focus-ring {
+      box-shadow: 0 0 0 3px rgba(35, 87, 196, 0.35);
+    }
+
+    /* KPI cards */
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-shrink: 0;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-val { font-size: 21px; font-weight: 700; margin: 2px 0; font-variant-numeric: tabular-nums; }
+    .kpi-note { font-size: 11.5px; color: var(--faint); }
+
+    /* Dense data table (Page 1) */
+    .table-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      flex: 1;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .table-toolbar {
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+      background: #fbfcfd;
+    }
+    .table-scroll {
+      flex: 1;
+      overflow-y: scroll;
+      scrollbar-width: none;
+    }
+    .table-scroll::-webkit-scrollbar { display: none; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    thead th {
+      position: sticky;
+      top: 0;
+      background: #f8fafc;
+      text-align: left;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--border);
+      z-index: 2;
+    }
+    tbody td {
+      padding: 6px 12px;
+      height: 32px;
+      border-bottom: 1px solid var(--border-subtle);
+      white-space: nowrap;
+    }
+    tbody tr.row-hover {
+      background: #eef4ff;
+    }
+    .mono { font-family: var(--mono); font-size: 11.5px; }
+    .pill {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .pill.ok { background: var(--ok-bg); color: var(--ok); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .pill.err { background: var(--danger-bg); color: var(--danger); }
+    .link-act { color: var(--accent); font-weight: 600; }
+
+    /* Page 2: Onboarding form + dense SOP policy sidebar */
+    .two-col {
+      display: grid;
+      grid-template-columns: 860px 1fr;
+      gap: 20px;
+      flex: 1;
+      min-height: 0;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px 20px;
+      overflow: hidden;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 14.5px;
+      font-weight: 700;
+    }
+    .field { margin-bottom: 13px; }
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: var(--text);
+    }
+    .field .hint {
+      font-size: 11.5px;
+      color: var(--faint);
+      margin-top: 3px;
+    }
+    .input, .select, .textarea {
+      width: 100%;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 7px 10px;
+      font: 13px/1.4 var(--sans);
+      color: var(--text);
+      background: #fff;
+    }
+    .textarea {
+      font: 12px/1.45 var(--mono);
+      height: 84px;
+      resize: none;
+    }
+    .input.focused, .select.focused, .textarea.focused {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(35, 87, 196, 0.2);
+    }
+    .check-row {
+      display: flex;
+      gap: 24px;
+      margin: 12px 0 14px;
+      font-size: 12.5px;
+    }
+    .check-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .box-ind {
+      width: 15px;
+      height: 15px;
+      border-radius: 3px;
+      border: 1.5px solid #94a3b8;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .box-ind.checked {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .policy-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.52;
+    }
+    .policy-list li { margin-bottom: 7px; }
+    .policy-list strong { color: var(--text); }
+    .toast {
+      display: none;
+      margin-bottom: 12px;
+      padding: 10px 14px;
+      border-radius: 6px;
+      background: #ecfdf5;
+      border: 1px solid #6ee7b7;
+      color: #065f46;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .toast.show { display: block; }
+
+    /* Modal overlay (5 s animation in Phase 3) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+      opacity: 0;
+    }
+    .modal-card {
+      width: 640px;
+      background: #fff;
+      border-radius: 12px;
+      border: 1px solid #cbd5e1;
+      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.35);
+      padding: 22px 24px;
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .modal-head h3 { margin: 0; font-size: 16px; }
+    .progress-track {
+      height: 10px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 12px 0 16px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #2357c4, #0ea5e9);
+      border-radius: 999px;
+    }
+    .modal-steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+    .modal-steps li {
+      display: flex;
+      justify-content: space-between;
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+    }
+    .modal-steps li.done { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+    .modal-steps li.running { background: #eff6ff; border-color: #93c5fd; color: #1e40af; font-weight: 600; }
+
+    /* Page 3: SOP Runbook + monospace JSON config + Audit log (also 20 s still screen) */
+    .runbook-banner {
+      background: #1e293b;
+      color: #f1f5f9;
+      border-radius: 8px;
+      padding: 12px 18px;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .runbook-banner h1 { margin: 0; font-size: 16px; }
+    .runbook-banner .meta { font-size: 12px; color: #94a3b8; font-family: var(--mono); }
+    .runbook-grid {
+      display: grid;
+      grid-template-columns: 900px 1fr;
+      gap: 18px;
+      flex: 1;
+      min-height: 0;
+    }
+    .runbook-scroll {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px 22px;
+      overflow-y: scroll;
+      scrollbar-width: none;
+    }
+    .runbook-scroll::-webkit-scrollbar { display: none; }
+    .runbook-scroll h2 {
+      font-size: 14px;
+      margin: 14px 0 6px;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 4px;
+    }
+    .runbook-scroll h2:first-child { margin-top: 0; }
+    .runbook-scroll p {
+      margin: 0 0 8px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #1f2937;
+    }
+    .code-block {
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 6px;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.48;
+      margin: 10px 0 12px;
+      white-space: pre;
+    }
+    .ck { color: #7dd3fc; }
+    .cs { color: #86efac; }
+    .cn { color: #fca5a5; }
+    .cc { color: #94a3b8; }
+    .callout {
+      background: #f8fafc;
+      border-left: 3px solid var(--accent);
+      padding: 9px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      margin: 10px 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="sync-marker" title="Timeline sync marker"></div>
+
+  <header class="topbar">
+    <span class="brand">Meridian Ops</span>
+    <span class="crumb" id="crumb">Workspace / <strong>Accounts &amp; Settlements</strong></span>
+    <div class="top-spacer"></div>
+    <div class="top-search"><span>Filter settlements, orgs, tax IDs...</span><span class="top-kbd">Ctrl K</span></div>
+    <span class="env-pill">PROD-US-EAST</span>
+    <span class="top-meta">Operator: m.chen@meridian-ops.example</span>
+  </header>
+
+  <aside class="sidebar">
+    <div class="nav-section">Operations</div>
+    <div class="nav-item active" id="nav-accounts">Accounts &amp; Settlements <span class="nav-count">36</span></div>
+    <div class="nav-item" id="nav-onboarding">Customer Onboarding <span class="nav-count">4</span></div>
+    <div class="nav-item" id="nav-runbook">SOP Runbook &amp; Audit <span class="nav-count">22</span></div>
+    <div class="nav-item">Wire Batches <span class="nav-count">12</span></div>
+    <div class="nav-item">Dispute Queue <span class="nav-count">3</span></div>
+    <div class="nav-item">Risk Reviews <span class="nav-count">9</span></div>
+    <div class="nav-section">Compliance</div>
+    <div class="nav-item">OFAC Screening</div>
+    <div class="nav-item">KYB Documents</div>
+    <div class="nav-item">Tax Forms (W-9 / W-8)</div>
+    <div class="nav-item">Payout Limits</div>
+    <div class="nav-section">System</div>
+    <div class="nav-item">Webhook Endpoints</div>
+    <div class="nav-item">API Keys &amp; Scopes</div>
+    <div class="nav-item">Ledger Snapshots</div>
+    <div class="nav-item">Export Templates</div>
+    <div class="sidebar-foot">
+      <div>Ledger Rev: <code>2026.12.15-rc4</code></div>
+      <div>SLA Target: <code>99.95% / 250ms</code></div>
+      <div>Queue Lag: <code>14 ms (nominal)</code></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- PAGE 1: Dense 12px Accounts & Settlements Dashboard -->
+    <section class="view active" id="view-1">
+      <div class="view-head">
+        <div>
+          <h1>Accounts &amp; Daily Settlement Queue</h1>
+          <p class="view-sub">Verify net settlement totals, fee schedules, and KYB status before releasing daily ACH/Fedwire batches.</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn" type="button">Export CSV (36 rows)</button>
+          <button class="btn primary" id="btn-new-customer" type="button">+ New Customer Onboarding</button>
+        </div>
+      </div>
+
+      <div class="kpis">
+        <div class="kpi">
+          <div class="kpi-label">Pending Settlement Volume</div>
+          <div class="kpi-val">$4,812,940.50</div>
+          <div class="kpi-note">36 merchant batches across 4 clearing corridors</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Weighted Interchange &amp; Wire Fee</div>
+          <div class="kpi-val">0.428% ($20,599.38)</div>
+          <div class="kpi-note">Within quarterly variance tolerance (&lt; 0.450%)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Automated KYB Clear Rate</div>
+          <div class="kpi-val">91.7% (33 / 36)</div>
+          <div class="kpi-note">3 accounts queued for manual tax ID confirmation</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Fedwire Cutoff Window</div>
+          <div class="kpi-val">16:30 EST (T+0)</div>
+          <div class="kpi-note">Dual-control approval active for payouts &ge; $25,000</div>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <div class="table-toolbar">
+          <span>Showing 36 active settlement batches &bull; Sort: Priority Descending &bull; Text density: 12 px compact</span>
+          <span class="mono">Batch ID: B-20261215-0900Z</span>
+        </div>
+        <div class="table-scroll" id="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Settlement ID</th>
+                <th>Organization</th>
+                <th>Billing Contact</th>
+                <th>Corridor</th>
+                <th>Gross (USD)</th>
+                <th>Net Fee</th>
+                <th>Updated (UTC)</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="accounts-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 2: Customer Onboarding Form -->
+    <section class="view" id="view-2">
+      <div class="view-head">
+        <div>
+          <h1>Customer Onboarding &amp; Settlement Provisioning</h1>
+          <p class="view-sub">SOP-204: Enter verified corporate entity fields, assign settlement rail, and confirm dual-control payout rules.</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn" type="button">Save Draft</button>
+          <button class="btn primary" id="btn-provision" type="button">Review &amp; Provision Account</button>
+        </div>
+      </div>
+
+      <div class="toast" id="provision-toast">
+        Account provisioned successfully — Ledger ID acct_98421a0f created; webhook sync dispatched; audit record #88412 signed.
+      </div>
+
+      <div class="two-col">
+        <div class="card">
+          <h2>1. Legal Entity &amp; Payout Configuration</h2>
+          <div class="field">
+            <label for="f-company">Legal Company Name (as printed on IRS W-9 / Certificate of Formation)</label>
+            <input class="input" id="f-company" type="text" readonly value="">
+            <div class="hint">Must match federal EIN registration exactly; DBA aliases are appended during underwriting.</div>
+          </div>
+          <div class="field">
+            <label for="f-contact">Authorized Signatory &amp; Title</label>
+            <input class="input" id="f-contact" type="text" readonly value="">
+            <div class="hint">Primary contact notified on failed ACH returns, chargeback thresholds, and key rotations.</div>
+          </div>
+          <div class="field">
+            <label for="f-email">Settlement Operations Email (redacted in external guides)</label>
+            <input class="input mono" id="f-email" type="text" readonly value="">
+            <div class="hint">Receives daily reconciliation CSVs, NACHA trace files, and T+0 wire confirmations.</div>
+          </div>
+          <div class="field">
+            <label for="f-rail">Settlement Corridor &amp; Clearing Terms</label>
+            <input class="select" id="f-rail" type="text" readonly value="Pending selection...">
+            <div class="hint">Gold SLA accounts default to US-East Virginia clearing node with Net-30 fee invoicing.</div>
+          </div>
+          <div class="check-row">
+            <span class="check-box"><span class="box-ind" id="chk-ach"></span> Enable automated ACH debit for monthly platform fees</span>
+            <span class="check-box"><span class="box-ind" id="chk-2fa"></span> Require hardware 2FA approval on wires &ge; $25,000</span>
+          </div>
+          <div class="field">
+            <label for="f-notes">Underwriting &amp; Operational Handover Notes (12 px monospace)</label>
+            <textarea class="textarea" id="f-notes" readonly></textarea>
+            <div class="hint">Stored immutably in the compliance audit log alongside the signed KYB dossier hash.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>SOP-204 Verification Checklist &amp; Policy Reference</h2>
+          <ol class="policy-list">
+            <li><strong>Entity verification:</strong> Cross-check legal name, state charter status, and TIN/EIN against IRS transcript dated within 90 days.</li>
+            <li><strong>Beneficial ownership:</strong> Confirm all control persons holding &ge; 25% equity cleared OFAC SDN and PEP screening with zero unresolved hits.</li>
+            <li><strong>Settlement corridor:</strong> US domestic accounts over $500k/month qualify for same-day Fedwire (16:30 EST cutoff); smaller accounts settle via ACH T+1.</li>
+            <li><strong>Reserve holdback:</strong> Standard rolling reserve is 0% for verified Gold SLA logistics merchants with &ge; 24 months operating history.</li>
+            <li><strong>Dual-control threshold:</strong> Any single disbursement at or above $25,000 USD requires secondary treasury sign-off via WebAuthn/FIDO2 key.</li>
+            <li><strong>Webhook idempotency:</strong> Provisioned accounts emit <code>account.provisioned.v2</code> signed with HMAC-SHA256 using rotated 32-byte keys.</li>
+            <li><strong>Reconciliation window:</strong> Daily ledger snapshots close at 00:00 UTC; discrepancies exceeding $0.01 page on-call treasury engineering.</li>
+            <li><strong>Data retention:</strong> PII fields (emails, tax IDs, routing numbers) are masked in exported SOP guides and retained encrypted in R2 for 7 years.</li>
+          </ol>
+          <table style="margin-top:14px;border-top:1px solid var(--border);">
+            <thead>
+              <tr><th>SLA Tier</th><th>ACH Fee</th><th>Fedwire Fee</th><th>Daily Cap</th><th>Cutoff</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Standard</td><td class="mono">$0.35</td><td class="mono">$14.00</td><td class="mono">$250,000</td><td>14:00 EST</td></tr>
+              <tr><td><strong>Gold (Active)</strong></td><td class="mono">$0.20</td><td class="mono">$8.50</td><td class="mono">$2,500,000</td><td>16:30 EST</td></tr>
+              <tr><td>Enterprise</td><td class="mono">$0.12</td><td class="mono">$5.00</td><td class="mono">$10,000,000</td><td>17:30 EST</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 3: Dense SOP Runbook, Config Diff & Audit Log (20 s Still Screen) -->
+    <section class="view" id="view-3">
+      <div class="runbook-banner">
+        <div>
+          <h1>SOP-204 Runbook: Provisioning Verification &amp; Immutable Audit Log</h1>
+          <div class="meta">doc_rev=2026-12-15.4 &bull; sha256=8f3c91a4e2b7 &bull; owner=treasury-platform@meridian-ops.example</div>
+        </div>
+        <button class="btn primary" id="btn-copy-cfg" type="button">Copy Verified Policy JSON</button>
+      </div>
+
+      <div class="runbook-grid">
+        <div class="runbook-scroll" id="runbook-scroll">
+          <h2>1. Purpose &amp; Scope</h2>
+          <p>
+            This standard operating procedure governs production provisioning of commercial settlement accounts in the
+            Meridian Operations Console. Operators must validate legal entity identity, corridor routing parameters,
+            rolling reserve percentages, and dual-control payout thresholds prior to activating live disbursements.
+            Every state mutation is appended to the tamper-evident ledger and replicated across US-East and US-West
+            recovery zones within 250 milliseconds.
+          </p>
+          <p>
+            Before releasing the initial settlement batch for a newly provisioned organization, confirm that the
+            generated account policy document matches the underwriting sign-off ticket, that webhook delivery returns
+            HTTP 200 within 1,500 ms, and that automated reconciliation emails route to the verified operations alias.
+          </p>
+
+          <h2>2. Post-Provisioning Verification Procedure</h2>
+          <p>
+            Step 2.1 — Confirm ledger status reads <code>ACTIVE_VERIFIED</code> and clearing corridor equals
+            <code>us-east-virginia-wire</code>. Step 2.2 — Inspect the canonical JSON policy block below and verify
+            that <code>dualControlThresholdUsd</code> is set to <code>25000</code> and <code>achAutoDebit</code> is
+            enabled. Step 2.3 — Cross-check the right-hand audit table to confirm all four provisioning stages
+            (KYB hash check, ledger allocation, NACHA routing test, and webhook signature dispatch) completed with
+            exit code <code>0</code> and zero retry warnings.
+          </p>
+
+          <div class="code-block"><span class="cc">// Canonical Account Settlement Policy — acct_98421a0f (verified 2026-12-15T10:15:00Z)</span>
+{
+  <span class="ck">"schemaVersion"</span>: <span class="cn">2</span>,
+  <span class="ck">"accountId"</span>: <span class="cs">"acct_98421a0f"</span>,
+  <span class="ck">"legalEntity"</span>: <span class="cs">"Northwind Logistics &amp; Supply Chain LLC"</span>,
+  <span class="ck">"slaTier"</span>: <span class="cs">"gold-99.95"</span>,
+  <span class="ck">"clearingCorridor"</span>: <span class="cs">"us-east-virginia-wire"</span>,
+  <span class="ck">"billingTerms"</span>: <span class="cs">"net-30"</span>,
+  <span class="ck">"achAutoDebit"</span>: <span class="cn">true</span>,
+  <span class="ck">"dualControlThresholdUsd"</span>: <span class="cn">25000</span>,
+  <span class="ck">"dailyDisbursementCapUsd"</span>: <span class="cn">2500000</span>,
+  <span class="ck">"fedwireCutoffEst"</span>: <span class="cs">"16:30"</span>,
+  <span class="ck">"webhookSigning"</span>: { <span class="ck">"alg"</span>: <span class="cs">"HMAC-SHA256"</span>, <span class="ck">"rotationDays"</span>: <span class="cn">90</span>, <span class="ck">"strictTls"</span>: <span class="cn">true</span> },
+  <span class="ck">"kybDossierSha256"</span>: <span class="cs">"e94b0c7d22a19f0833c5d410b6a7e8f12c9a4b018e5f6a7d"</span>
+}</div>
+
+          <div class="callout">
+            <strong>Escalation Rule (Section 4.3):</strong> If a test micro-deposit returns code <code>R03</code>
+            (No Account / Unable to Locate) or <code>R04</code> (Invalid Account Number), suspend automatic batch
+            release immediately, file incident tag <code>TREASURY-ROUTING-HOLD</code>, and request a voided check
+            or bank letter on financial-institution letterhead before re-enabling payouts.
+          </div>
+
+          <h2>3. Reconciliation &amp; Archival Checklist</h2>
+          <p>
+            Confirm daily settlement CSV totals reconcile to the cent against the clearing house summary statement.
+            Archive the signed policy JSON alongside the recorded Shuttle walkthrough so downstream auditors can
+            reproduce every step without accessing raw production credentials or unmasked routing numbers.
+          </p>
+        </div>
+
+        <div class="table-card">
+          <div class="table-toolbar">
+            <span>Immutable Audit Log (acct_98421a0f)</span>
+            <span class="mono">22 events &bull; 0 warnings</span>
+          </div>
+          <div style="overflow:hidden;flex:1;">
+            <table>
+              <thead>
+                <tr><th>Time (UTC)</th><th>Event</th><th>Actor</th><th>Digest</th><th>Result</th></tr>
+              </thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 5-second animated modal overlay (Phase 3: 27.0s -> 32.0s) -->
+  <div class="modal-backdrop" id="modal-backdrop">
+    <div class="modal-card" id="modal-card">
+      <div class="modal-head">
+        <svg id="modal-spinner" width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <circle cx="12" cy="12" r="9" stroke="#cbd5e1" stroke-width="3"></circle>
+          <path d="M12 3a9 9 0 0 1 9 9" stroke="#2357c4" stroke-width="3" stroke-linecap="round"></path>
+        </svg>
+        <div>
+          <h3>Provisioning Merchant Settlement Account</h3>
+          <div style="font-size:12px;color:#4b5563;">Northwind Logistics &amp; Supply Chain LLC &bull; US-East Wire Corridor</div>
+        </div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="modal-progress"></div>
+      </div>
+      <ul class="modal-steps" id="modal-steps">
+        <li id="ms-0"><span>1. Validate IRS W-9 digest &amp; OFAC screening</span><span class="mono" id="ms-0-s">PENDING</span></li>
+        <li id="ms-1"><span>2. Allocate double-entry ledger sub-accounts</span><span class="mono" id="ms-1-s">PENDING</span></li>
+        <li id="ms-2"><span>3. Verify NACHA / Fedwire ABA routing table</span><span class="mono" id="ms-2-s">PENDING</span></li>
+        <li id="ms-3"><span>4. Sign policy JSON &amp; dispatch webhook handshake</span><span class="mono" id="ms-3-s">PENDING</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    // --- Populate dense realistic tables deterministically ---
+    const ORGS = [
+      ['Northwind Logistics LLC', 'ap-ops@northwind.example', 'US-East Wire', 184250.00, 788.59, 'Verified'],
+      ['Cinderblock Freight Co.', 'billing@cinderblock.example', 'US-West ACH', 92410.25, 395.52, 'Verified'],
+      ['Helios MedTech Systems', 'treasury@helios-med.example', 'US-East Wire', 312800.00, 1338.78, 'Verified'],
+      ['Boreal Timber & Rail', 'settlements@boreal.example', 'CA-Toronto EFT', 64120.80, 274.44, 'Review'],
+      ['Kestrel Precision Labs', 'finance@kestrel-labs.example', 'US-East ACH', 128940.00, 551.86, 'Verified'],
+      ['Alderbrook Cold Chain', 'ar-ap@alderbrook.example', 'US-Midwest ACH', 219500.40, 939.46, 'Verified'],
+      ['Vanguard Marine Parts', 'payables@vanguard-mp.example', 'US-East Wire', 415600.00, 1778.77, 'Verified'],
+      ['Solstice Grid Storage', 'ops-fin@solstice-gs.example', 'US-West Wire', 287350.00, 1229.86, 'Review'],
+      ['Redwood Packaging Inc.', 'invoices@redwoodpkg.example', 'US-West ACH', 76890.15, 329.09, 'Verified'],
+      ['Cascade BioAnalytics', 'accounting@cascadebio.example', 'US-East ACH', 143200.00, 612.90, 'Verified'],
+      ['Summit Aerospace Tooling', 'controller@summit-at.example', 'US-East Wire', 508920.00, 2178.18, 'Verified'],
+      ['Harborline Customs Corp.', 'clearing@harborline.example', 'US-East Wire', 165430.75, 708.04, 'Hold'],
+    ];
+
+    const accountsTbody = document.getElementById('accounts-tbody');
+    for (let i = 0; i < 36; i += 1) {
+      const base = ORGS[i % ORGS.length];
+      const batch = Math.floor(i / ORGS.length) + 1;
+      const tr = document.createElement('tr');
+      tr.id = `row-${i}`;
+      const id = `STL-2026-${String(4100 + i * 7).padStart(5, '0')}`;
+      const gross = (base[3] * (1 + batch * 0.07)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const fee = (base[4] * (1 + batch * 0.07)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const pillCls = base[5] === 'Verified' ? 'ok' : base[5] === 'Review' ? 'warn' : 'err';
+      const cells = [
+        { text: id, cls: 'mono' },
+        { text: `${base[0]}${batch > 1 ? ` — Div ${batch}` : ''}` },
+        { text: base[1], cls: 'mono' },
+        { text: base[2] },
+        { text: `$${gross}`, cls: 'mono' },
+        { text: `$${fee}`, cls: 'mono' },
+        { text: `2026-12-15 09:${String(10 + i).padStart(2, '0')}:14`, cls: 'mono' },
+      ];
+      for (const c of cells) {
+        const td = document.createElement('td');
+        td.textContent = c.text;
+        if (c.cls) td.className = c.cls;
+        tr.appendChild(td);
+      }
+      const tdStatus = document.createElement('td');
+      const sp = document.createElement('span');
+      sp.className = `pill ${pillCls}`;
+      sp.textContent = base[5];
+      tdStatus.appendChild(sp);
+      tr.appendChild(tdStatus);
+      const tdAct = document.createElement('td');
+      const act = document.createElement('span');
+      act.className = 'link-act';
+      act.textContent = 'Inspect';
+      tdAct.appendChild(act);
+      tr.appendChild(tdAct);
+      accountsTbody.appendChild(tr);
+    }
+
+    const AUDIT_EVENTS = [
+      ['10:15:04', 'policy.signed', 'm.chen@meridian', '8f3c91a4', 'OK'],
+      ['10:15:03', 'webhook.dispatched', 'system-worker-04', '71ab0e22', '200'],
+      ['10:15:02', 'routing.nacha.ok', 'clearing-engine', '44cd981b', 'PASS'],
+      ['10:15:01', 'ledger.allocated', 'ledger-primary', '9a20f76c', 'OK'],
+      ['10:15:00', 'kyb.ofac.cleared', 'compliance-svc', 'e94b0c7d', 'CLEAR'],
+      ['10:14:58', 'form.submitted', 'm.chen@meridian', '31de45a0', 'VALID'],
+      ['10:14:41', 'tin.w9.verified', 'irs-bridge-east', 'c0921f44', 'MATCH'],
+      ['10:14:35', 'reserve.computed', 'risk-model-v3', '55b891ea', '0.00%'],
+      ['10:14:22', 'corridor.assigned', 'm.chen@meridian', 'a7c3109d', 'WIRE'],
+      ['10:14:15', 'dualcontrol.armed', 'fido2-policy', '18f4b2c7', '25K'],
+      ['10:14:09', 'draft.validated', 'schema-guard', '62e8a019', 'V2'],
+      ['10:13:55', 'session.attested', 'sso-oidc-prod', 'b401c9f3', 'MFA'],
+      ['10:13:40', 'dossier.hashed', 'vault-r2-east', '09d34e61', 'SHA256'],
+      ['10:13:22', 'contact.mx.checked', 'mail-verifier', 'd729f1a8', 'TLS'],
+      ['10:13:11', 'charter.active', 'sos-delaware', 'f138b6c2', 'GOOD'],
+      ['10:12:59', 'sanctions.batch', 'ofac-sdn-2026', '20e67d9a', '0 HIT'],
+      ['10:12:44', 'limits.provisioned', 'treasury-caps', '83a10c5e', '2.5M'],
+      ['10:12:30', 'fee.schedule.bound', 'pricing-gold', '4c72e8b1', 'OK'],
+      ['10:12:18', 'ach.mandate.logged', 'nacha-vault', '9e15a3d4', 'SIGNED'],
+      ['10:12:05', 'ticket.linked', 'jira-ops-4821', '5b69f0c8', 'SYNC'],
+      ['10:11:51', 'onboarding.opened', 'm.chen@meridian', '7a44d2e0', 'INIT'],
+      ['10:11:40', 'queue.batch.locked', 'scheduler-01', '12bc8f77', 'LOCK'],
+    ];
+    const auditTbody = document.getElementById('audit-tbody');
+    for (const ev of AUDIT_EVENTS) {
+      const tr = document.createElement('tr');
+      const [t, name, actor, dig, res] = ev;
+      const td0 = document.createElement('td'); td0.className = 'mono'; td0.textContent = t;
+      const td1 = document.createElement('td'); td1.className = 'mono'; td1.textContent = name;
+      const td2 = document.createElement('td'); td2.textContent = actor;
+      const td3 = document.createElement('td'); td3.className = 'mono'; td3.textContent = dig;
+      const td4 = document.createElement('td');
+      const sp = document.createElement('span'); sp.className = 'pill ok'; sp.textContent = res;
+      td4.appendChild(sp);
+      tr.append(td0, td1, td2, td3, td4);
+      auditTbody.appendChild(tr);
+    }
+
+    // --- Pure deterministic SOP state renderer (elapsedMs in [0, 60000]) ---
+    const els = {
+      sync: document.getElementById('sync-marker'),
+      crumb: document.getElementById('crumb'),
+      nav1: document.getElementById('nav-accounts'),
+      nav2: document.getElementById('nav-onboarding'),
+      nav3: document.getElementById('nav-runbook'),
+      v1: document.getElementById('view-1'),
+      v2: document.getElementById('view-2'),
+      v3: document.getElementById('view-3'),
+      tableScroll: document.getElementById('table-scroll'),
+      runbookScroll: document.getElementById('runbook-scroll'),
+      fCompany: document.getElementById('f-company'),
+      fContact: document.getElementById('f-contact'),
+      fEmail: document.getElementById('f-email'),
+      fRail: document.getElementById('f-rail'),
+      fNotes: document.getElementById('f-notes'),
+      chkAch: document.getElementById('chk-ach'),
+      chk2fa: document.getElementById('chk-2fa'),
+      btnProvision: document.getElementById('btn-provision'),
+      toast: document.getElementById('provision-toast'),
+      modalBackdrop: document.getElementById('modal-backdrop'),
+      modalCard: document.getElementById('modal-card'),
+      modalSpinner: document.getElementById('modal-spinner'),
+      modalProgress: document.getElementById('modal-progress'),
+    };
+
+    const TEXT_COMPANY = 'Northwind Logistics & Supply Chain LLC';
+    const TEXT_CONTACT = 'Elena Rostova, VP Operations';
+    const TEXT_EMAIL = 'ap-settlements@northwind-ops.example';
+    const TEXT_RAIL = 'US-East (Virginia) — Fedwire T+0 & Net-30 Billing';
+    const TEXT_NOTES = 'Verified IRS W-9 on file (2026-12-01); SLA tier Gold (99.95%); dual-control threshold $25,000 USD; zero rolling reserve approved.';
+
+    const easeInOut = (u) => {
+      const c = Math.min(1, Math.max(0, u));
+      return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
+    };
+    const typed = (str, ms, start, end) => {
+      if (ms < start) return '';
+      if (ms >= end) return str;
+      const k = Math.floor(((ms - start) / (end - start)) * str.length);
+      return str.slice(0, Math.max(0, Math.min(str.length, k)));
+    };
+
+    let lastView = 1;
+    let lastHoverRow = -1;
+
+    function setView(n) {
+      if (lastView === n) return;
+      lastView = n;
+      els.v1.classList.toggle('active', n === 1);
+      els.v2.classList.toggle('active', n === 2);
+      els.v3.classList.toggle('active', n === 3);
+      els.nav1.classList.toggle('active', n === 1);
+      els.nav2.classList.toggle('active', n === 2);
+      els.nav3.classList.toggle('active', n === 3);
+      const titles = {
+        1: 'Accounts & Settlements',
+        2: 'Customer Onboarding',
+        3: 'SOP Runbook & Audit',
+      };
+      els.crumb.textContent = `Workspace / ${titles[n]}`;
+      try {
+        history.replaceState(null, '', `#view-${n}`);
+      } catch { /* ignore */ }
+    }
+
+    function setRowHover(idx) {
+      if (lastHoverRow === idx) return;
+      if (lastHoverRow >= 0) document.getElementById(`row-${lastHoverRow}`)?.classList.remove('row-hover');
+      lastHoverRow = idx;
+      if (idx >= 0) document.getElementById(`row-${idx}`)?.classList.add('row-hover');
+    }
+
+    function renderAt(ms) {
+      els.sync.classList.add('live');
+
+      if (ms < 12000) {
+        // Phase 1: Page 1 — Dense 12 px table + scroll + hover
+        setView(1);
+        els.modalBackdrop.style.display = 'none';
+        els.nav2.classList.toggle('hover', ms >= 11000 && ms < 12000);
+        els.nav3.classList.remove('hover');
+
+        let scrollTop = 0;
+        if (ms >= 3000 && ms < 6000) {
+          scrollTop = Math.round(720 * easeInOut((ms - 3000) / 3000));
+        } else if (ms >= 6000 && ms < 7000) {
+          scrollTop = 720;
+        } else if (ms >= 7000 && ms < 9000) {
+          scrollTop = Math.round(720 - 360 * easeInOut((ms - 7000) / 2000));
+        } else if (ms >= 9000) {
+          scrollTop = 360;
+        }
+        els.tableScroll.scrollTop = scrollTop;
+
+        if (ms >= 9000 && ms < 10000) setRowHover(12);
+        else if (ms >= 10000 && ms < 11000) setRowHover(13);
+        else if (ms >= 11000) setRowHover(14);
+        else setRowHover(-1);
+        return;
+      }
+
+      if (ms < 35000) {
+        // Phase 2 (12–27 s) & Phase 3 (27–35 s): Page Change #1 -> Onboarding Form + 5 s Modal Animation
+        setView(2);
+        setRowHover(-1);
+        els.nav2.classList.remove('hover');
+        els.nav3.classList.toggle('hover', ms >= 34000 && ms < 35000);
+
+        els.fCompany.value = typed(TEXT_COMPANY, ms, 13500, 16000);
+        els.fContact.value = typed(TEXT_CONTACT, ms, 16000, 18000);
+        els.fEmail.value = typed(TEXT_EMAIL, ms, 18000, 20500);
+        els.fRail.value = ms >= 20800 ? TEXT_RAIL : 'Pending selection...';
+        const achOn = ms >= 21200;
+        const tfaOn = ms >= 21700;
+        els.chkAch.classList.toggle('checked', achOn);
+        els.chkAch.textContent = achOn ? '✓' : '';
+        els.chk2fa.classList.toggle('checked', tfaOn);
+        els.chk2fa.textContent = tfaOn ? '✓' : '';
+        els.fNotes.value = typed(TEXT_NOTES, ms, 22000, 25500);
+
+        els.fCompany.classList.toggle('focused', ms >= 13500 && ms < 16000);
+        els.fContact.classList.toggle('focused', ms >= 16000 && ms < 18000);
+        els.fEmail.classList.toggle('focused', ms >= 18000 && ms < 20500);
+        els.fRail.classList.toggle('focused', ms >= 20500 && ms < 22000);
+        els.fNotes.classList.toggle('focused', ms >= 22000 && ms < 25500);
+        els.btnProvision.classList.toggle('focus-ring', ms >= 25600 && ms < 27000);
+
+        // 5 s modal animation: 27000..32000 ms
+        if (ms >= 27000 && ms < 32000) {
+          const m = ms - 27000;
+          els.modalBackdrop.style.display = 'flex';
+          let alpha = 1;
+          let ty = 0;
+          let scale = 1;
+          if (m < 600) {
+            const p = easeInOut(m / 600);
+            alpha = p;
+            ty = Math.round((1 - p) * 28);
+            scale = 0.94 + 0.06 * p;
+          } else if (m > 4300) {
+            const p = easeInOut((m - 4300) / 700);
+            alpha = 1 - p;
+            ty = Math.round(p * -22);
+            scale = 1 - 0.05 * p;
+          }
+          els.modalBackdrop.style.opacity = alpha.toFixed(3);
+          els.modalCard.style.transform = `translateY(${ty}px) scale(${scale.toFixed(4)})`;
+          els.modalSpinner.style.transform = `rotate(${Math.round((m / 1000) * 360)}deg)`;
+          const pct = Math.min(100, Math.max(0, ((m - 500) / 3600) * 100));
+          els.modalProgress.style.width = `${pct.toFixed(1)}%`;
+
+          const thresholds = [700, 1600, 2500, 3400];
+          for (let i = 0; i < 4; i += 1) {
+            const li = document.getElementById(`ms-${i}`);
+            const st = document.getElementById(`ms-${i}-s`);
+            const doneAt = thresholds[i] + 700;
+            if (m >= doneAt) {
+              li.className = 'done';
+              st.textContent = 'VERIFIED';
+            } else if (m >= thresholds[i]) {
+              li.className = 'running';
+              st.textContent = 'RUNNING...';
+            } else {
+              li.className = '';
+              st.textContent = 'PENDING';
+            }
+          }
+        } else {
+          els.modalBackdrop.style.display = 'none';
+        }
+        els.toast.classList.toggle('show', ms >= 32000);
+        return;
+      }
+
+      // Phase 4 (35–40 s) & Phase 5 (40–60 s still): Page Change #2 -> SOP Runbook + Audit Log
+      setView(3);
+      setRowHover(-1);
+      els.nav2.classList.remove('hover');
+      els.nav3.classList.remove('hover');
+      els.modalBackdrop.style.display = 'none';
+      const rScroll = ms < 38000 ? Math.round(260 * easeInOut((ms - 35000) / 3000)) : 260;
+      els.runbookScroll.scrollTop = rScroll;
+    }
+
+    // --- Subtle realistic speech-cadence audio (so tab audio & Opus->AAC remux are exercised) ---
+    let audioCtx = null;
+    let audioTimer = null;
+    window.__startAudio = async () => {
+      if (!audioCtx) {
+        audioCtx = new AudioContext();
+        const osc1 = audioCtx.createOscillator();
+        const osc2 = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc1.type = 'sine';
+        osc2.type = 'triangle';
+        osc1.frequency.value = 220;
+        osc2.frequency.value = 330;
+        gain.gain.value = 0.025; // ~ -32 dBFS gentle tone
+        osc1.connect(gain);
+        osc2.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc1.start();
+        osc2.start();
+        // Gentle cadence modulation (0.9 s soft speech-like pulse, 0.35 s pause)
+        let phase = 0;
+        audioTimer = setInterval(() => {
+          if (!audioCtx || audioCtx.state !== 'running') return;
+          phase = (phase + 1) % 4;
+          const now = audioCtx.currentTime;
+          const target = phase === 3 ? 0.002 : 0.028;
+          gain.gain.setTargetAtTime(target, now, 0.04);
+        }, 350);
+      }
+      await audioCtx.resume();
+      return audioCtx.state;
+    };
+    window.__audioState = () => (audioCtx ? audioCtx.state : 'uninitialized');
+    addEventListener('pointerdown', () => { if (audioCtx) void audioCtx.resume(); });
+
+    // --- Timeline runner & frame pacing metrics ---
+    window.__sopDone = false;
+    const rafDeltas = [];
+    let rafLast = 0;
+
+    window.__startSop = (durationMs = 60000) => {
+      window.__sopDone = false;
+      rafDeltas.length = 0;
+      const startedAt = performance.now();
+      rafLast = startedAt;
+      const stillStartMs = Math.min(40000, Math.round(durationMs * (40 / 60)));
+
+      renderAt(0);
+      function tick(now) {
+        const elapsed = now - startedAt;
+        const dt = now - rafLast;
+        if (dt > 0 && rafDeltas.length < 4000) rafDeltas.push(dt);
+        rafLast = now;
+
+        if (elapsed >= stillStartMs) {
+          // Settle final still screen and STOP rAF loop so the 20 s still screen emits zero repaints.
+          renderAt(stillStartMs);
+          const remaining = Math.max(0, durationMs - (performance.now() - startedAt));
+          setTimeout(() => {
+            window.__sopDone = true;
+          }, remaining);
+          return;
+        }
+        renderAt(elapsed);
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    };
+
+    window.__sopStats = () => {
+      const sorted = [...rafDeltas].sort((a, b) => a - b);
+      const at = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0;
+      return {
+        rafCount: rafDeltas.length,
+        medianRafMs: Number(at(0.5).toFixed(2)),
+        p95RafMs: Number(at(0.95).toFixed(2)),
+        maxRafMs: Number((sorted.at(-1) ?? 0).toFixed(2)),
+        droppedOver50ms: rafDeltas.filter((d) => d > 50).length,
+      };
+    };
+
+    // Instant scene jump for deterministic step-picture captures.
+    window.__showShot = (id) => {
+      const map = {
+        'shot1-table': 1500,
+        'shot2-form': 25800,
+        'shot3-modal': 29500,
+        'shot4-runbook': 45000,
+      };
+      const ms = map[id];
+      if (typeof ms !== 'number') throw new Error(`unknown shot: ${id}`);
+      renderAt(ms);
+      return { width: innerWidth, height: innerHeight, devicePixelRatio };
+    };
+  </script>
+</body>
+</html>

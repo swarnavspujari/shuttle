@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Replay fixture</title>
+<style>
+  body { margin: 0; font: 16px system-ui, sans-serif; background: #fff; color: #111; }
+  main { padding: 40px; max-width: 560px; }
+  button { font: inherit; padding: 8px 14px; }
+  label { display: block; margin: 14px 0 4px; }
+  input, textarea { font: inherit; padding: 6px 8px; width: 280px; }
+  form[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Buckets</h1>
+  <button type="button" id="create" data-testid="create-bucket">Create bucket</button>
+  <form id="form" hidden>
+    <label for="bucket-name">Bucket name</label>
+    <input id="bucket-name" name="bucket" data-testid="bucket-name" autocomplete="off">
+    <label for="access">Access password</label>
+    <input id="access" name="access" type="password" autocomplete="off">
+    <p><button type="submit" data-testid="save-bucket">Save bucket</button></p>
+  </form>
+  <p id="done"></p>
+</main>
+<script>
+  // Every event a person or a script could cause, so a test can see that a check caused none.
+  window.events = [];
+  for (const type of ['click', 'input', 'change', 'submit', 'keydown', 'focusin']) {
+    document.addEventListener(type, (e) => window.events.push(type + ':' + (e.target.id || e.target.localName)), true);
+  }
+  document.getElementById('create').addEventListener('click', () => {
+    document.getElementById('form').hidden = false;
+  });
+  document.getElementById('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = document.getElementById('bucket-name').value;
+    const access = document.getElementById('access').value === 'open-sesame' ? 'with access' : 'without access';
+    document.getElementById('done').textContent = 'Created ' + name + ' ' + access;
+  });
+</script>
+</body>
+</html>

@@ -16,12 +16,13 @@ export const b64u = (n) => randomBytes(n).toString('base64url');
 export const newVideoId = () => 'v_' + b64u(16);
 
 /**
- * @param {{ minPartSize?: number, vars?: Record<string, string> }} [o]
+ * @param {{ minPartSize?: number, vars?: Record<string, string>, migrationsUpTo?: string }} [o] `migrationsUpTo`: run the
+ *   migrations only up to this file (a database the newest migration was not applied to).
  */
 export function makeEnv(o = {}) {
   const clock = new FakeClock();
   const env = {
-    DB: new FakeD1(),
+    DB: new FakeD1({ upTo: o.migrationsUpTo }),
     BUCKET: new FakeR2({ minPartSize: o.minPartSize }),
     AI: new FakeAI(),
     ASSETS: new FakeAssets(),

@@ -1,5 +1,6 @@
 // @ts-check
 import { mapSpanToEdited, editedDuration } from './edits.js';
+import { redactText } from './redact.js';
 import { cleanLine } from './text.js';
 import { formatDuration, formatVttTime } from './time.js';
 
@@ -198,4 +199,90 @@ export function activeCueIndex(t, ms) {
     }
   }
   return found >= 0 && ms < /** @type {Cue} */ (t.cues[found]).endMs ? found : -1;
+}
+
+/** A cue is spoken around a step: one that starts up to this long after the step still belongs to it. */
+const NARRATION_AHEAD_MS = 1000;
+/** Cues after the last step attach to it only when they start within this long of it. */
+const NARRATION_TRAILING_MS = 5000;
+/** The longest `said` of a step (pattern-format 1.2). */
+export const MAX_SAID = 600;
+
+/**
+ * @param {string} text
+ * @param {number} max
+ * @returns {string} At most `max` characters; a longer text is cut on a word boundary and ends with "…".
+ */
+function capWords(text, max) {
+  const chars = Array.from(text);
+  if (chars.length <= max) return text;
+  const head = chars.slice(0, max - 1).join('');
+  // On a word boundary already when the next character is a space; else back to the last space.
+  const space = /\s/.test(chars[max - 1] ?? '') ? -1 : head.search(/\s\S*$/);
+  const cut = space > 0 ? head.slice(0, space) : head;
+  return `${cut.replace(/[\s,;:.\-]+$/, '')}\u2026`;
+}
+
+/** A 4 to 8 digit run (spaces, dots or dashes between digits) after a word that says it is a code. */
+const SPOKEN_CODE = /\b(code|otp|pin|passcode|verification)\b([^\d\n]{0,30}?)(\d(?:[ .-]?\d){3,7})(?!\d)/gi;
+
+/**
+ * Hides the private parts of a text that a person wrote or said, the way a typed value is hidden
+ * (`redactText`: card numbers, emails with `hideEmails`, tokens, the user's words), and also a
+ * 4 to 8 digit number that follows "code", "OTP", "PIN", "passcode" or "verification" ("my code is
+ * 482913"), which a typed value would have been caught by its field.
+ * @param {string} text
+ * @param {{ hideEmails?: boolean, words?: string[] }} [redaction] The user's settings.
+ * @returns {string}
+ */
+export function hidePrivateText(text, redaction = {}) {
+  const spoken = text.replace(SPOKEN_CODE, (_m, word, gap) => `${word}${gap}[hidden]`);
+  return redactText(spoken, redaction).text;
+}
+
+/**
+ * Lines up the narration with the steps (pattern-format 1.2 `said`). Each cue goes to the first
+ * step, in order of step time, with `cue.startMs <= stepTime + 1000`; a cue after the last step
+ * goes to it when it starts within 5 s of it; a cue is used once. The cues of a step are joined
+ * with spaces, hidden like a typed value (`hidePrivateText`, on the joined text, so a card number
+ * split between two cues is caught) and then cut to 600 characters on a word boundary. A spoken
+ * email, card number, code or custom word is not published. Steps the author moved are matched
+ * by their time, not by their place in the list.
+ *
+ * A step's time is its `videoMs` (the transcript is then in edited time, `mapTranscript`); when a
+ * step has none (a Pattern without video) every step's `timestampMs` is used, and the cues are in
+ * that clock.
+ * @param {{ videoMs?: number|null, timestampMs: number }[]} steps In Pattern order.
+ * @param {Cue[]|null|undefined} cues Sorted by start, in the clock of the step times.
+ * @param {{ hideEmails?: boolean, words?: string[] }} [redaction] The user's settings.
+ * @returns {{ said: (string|null)[], at: number[] }} `said[i]` is the text of step i (null when it
+ *   has none); `at[j]` is the position of the step cue j went to, or -1 when it belongs to none.
+ */
+export function attachNarration(steps, cues, redaction = {}) {
+  const list = cues ?? [];
+  /** @type {(string|null)[]} */
+  const said = steps.map(() => null);
+  const at = list.map(() => -1);
+  if (steps.length === 0 || list.length === 0) return { said, at };
+  const useVideo = steps.every((s) => typeof s.videoMs === 'number');
+  const times = steps.map((s) => (useVideo ? /** @type {number} */ (s.videoMs) : s.timestampMs));
+  // Positions in time order (a tie keeps the Pattern's order), so a step moved to the top of the
+  // list does not take the cues of the steps that really come first.
+  const order = steps.map((_s, i) => i).sort((a, b) => /** @type {number} */ (times[a]) - /** @type {number} */ (times[b]) || a - b);
+  const sorted = order.map((i) => /** @type {number} */ (times[i]));
+  /** @type {string[][]} */
+  const parts = steps.map(() => []);
+  for (const [j, cue] of list.entries()) {
+    let k = sorted.findIndex((t) => cue.startMs <= t + NARRATION_AHEAD_MS);
+    if (k < 0 && cue.startMs <= /** @type {number} */ (sorted[sorted.length - 1]) + NARRATION_TRAILING_MS) k = sorted.length - 1;
+    if (k < 0) continue;
+    const to = /** @type {number} */ (order[k]);
+    at[j] = to;
+    const text = cleanLine(cue.text, 2000);
+    if (text !== '') /** @type {string[]} */ (parts[to]).push(text);
+  }
+  for (const [i, texts] of parts.entries()) {
+    if (texts.length > 0) said[i] = capWords(hidePrivateText(texts.join(' '), redaction), MAX_SAID);
+  }
+  return { said, at };
 }

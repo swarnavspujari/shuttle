@@ -1,6 +1,6 @@
 {
   "name": "shuttle",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Browser extension: a free, self-hosted Loom alternative. Record your screen, then send a link with a transcript and a step-by-step guide.",
   "license": "MIT",

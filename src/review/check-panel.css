@@ -1,0 +1,186 @@
+/* Replay strip and the "Check steps" panel (src/review/check-panel.js). Tokens only. */
+
+.rvc-strip {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.rvc-strip[hidden] {
+  display: none;
+}
+
+.rvc-strip-label {
+  margin-right: var(--space-1);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.rvc {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.rvc-view {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.rvc-lead,
+.rvc-instruction,
+.rvc-count,
+.rvc-status,
+.rvc-sub {
+  margin: 0;
+}
+
+.rvc-lead {
+  color: var(--muted);
+}
+
+.rvc-sub {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-strong);
+}
+
+.rvc-count,
+.rvc-muted {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.rvc-muted {
+  margin: 0;
+}
+
+.rvc-instruction {
+  font-size: var(--fs-body-lg);
+  line-height: var(--lh-body-lg);
+  font-weight: var(--fw-strong);
+  overflow-wrap: anywhere;
+}
+
+.rvc-status {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+.rvc-status[data-status='ok'] {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.rvc-status[data-status='missing'],
+.rvc-status[data-status='ambiguous'] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.rvc-status[data-status='page-mismatch'] {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.rvc-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rvc-tabs {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.rvc-tab {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.rvc-tab:has(input:checked) {
+  border-color: var(--outline);
+  background: var(--hover);
+}
+
+.rvc-tab-text {
+  display: grid;
+  min-width: 0;
+}
+
+.rvc-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rvc-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rvc-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.rvc-item[data-current='true'] {
+  background: var(--hover);
+}
+
+.rvc-num {
+  min-width: 20px;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  text-align: right;
+}
+
+.rvc-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rvc-pill {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.rvc-pill[data-status='ok'] {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.rvc-pill[data-status='missing'],
+.rvc-pill[data-status='ambiguous'] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.rvc-pill[data-status='page-mismatch'] {
+  background: var(--warn-bg);
+  color: var(--warn);
+}

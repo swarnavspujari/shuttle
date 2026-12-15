@@ -1,0 +1,257 @@
+{
+  "title": "Create an R2 bucket",
+  "steps": [
+    {
+      "type": "setViewport",
+      "width": 1440,
+      "height": 900,
+      "deviceScaleFactor": 2,
+      "isMobile": false,
+      "hasTouch": false,
+      "isLandscape": true
+    },
+    {
+      "type": "navigate",
+      "url": "https://dash.cloudflare.com/login"
+    },
+    {
+      "type": "click",
+      "target": "main",
+      "selectors": [
+        [
+          "aria/Email[role=\"textbox\"]"
+        ],
+        [
+          "[data-testid=\"login-input-email\"]"
+        ],
+        [
+          "aria/Email"
+        ],
+        [
+          "#email"
+        ],
+        [
+          "xpath//html/body/div[1]/main/form/div[1]/input"
+        ]
+      ],
+      "offsetX": 200,
+      "offsetY": 20
+    },
+    {
+      "type": "change",
+      "target": "main",
+      "selectors": [
+        [
+          "aria/Email[role=\"textbox\"]"
+        ],
+        [
+          "[data-testid=\"login-input-email\"]"
+        ],
+        [
+          "aria/Email"
+        ],
+        [
+          "#email"
+        ],
+        [
+          "xpath//html/body/div[1]/main/form/div[1]/input"
+        ]
+      ],
+      "value": "<ask the user: email>"
+    },
+    {
+      "type": "click",
+      "target": "main",
+      "selectors": [
+        [
+          "aria/Password[role=\"textbox\"]"
+        ],
+        [
+          "[data-testid=\"login-input-password\"]"
+        ],
+        [
+          "aria/Password"
+        ],
+        [
+          "#password"
+        ],
+        [
+          "xpath//html/body/div[1]/main/form/div[2]/input"
+        ]
+      ],
+      "offsetX": 200,
+      "offsetY": 20
+    },
+    {
+      "type": "change",
+      "target": "main",
+      "selectors": [
+        [
+          "aria/Password[role=\"textbox\"]"
+        ],
+        [
+          "[data-testid=\"login-input-password\"]"
+        ],
+        [
+          "aria/Password"
+        ],
+        [
+          "#password"
+        ],
+        [
+          "xpath//html/body/div[1]/main/form/div[2]/input"
+        ]
+      ],
+      "value": "<ask the user: password>"
+    },
+    {
+      "type": "click",
+      "target": "main",
+      "selectors": [
+        [
+          "aria/Log in[role=\"button\"]"
+        ],
+        [
+          "[data-testid=\"login-submit-button\"]"
+        ],
+        [
+          "text/Log in"
+        ],
+        [
+          "main form > button[type=\"submit\"]"
+        ],
+        [
+          "xpath//html/body/div[1]/main/form/button"
+        ]
+      ],
+      "offsetX": 200,
+      "offsetY": 22,
+      "assertedEvents": [
+        {
+          "type": "navigation",
+          "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/home",
+          "title": "Home | Cloudflare"
+        }
+      ]
+    },
+    {
+      "type": "click",
+      "target": "main",
+      "selectors": [
+        [
+          "aria/R2 Object Storage[role=\"link\"]"
+        ],
+        [
+          "[data-testid=\"sidebar-nav-r2\"]"
+        ],
+        [
+          "text/R2 Object Storage"
+        ],
+        [
+          "nav ul > li:nth-of-type(9) > a"
+        ],
+        [
+          "xpath//html/body/div[1]/div/nav/ul/li[9]/a"
+        ]
+      ],
+      "offsetX": 104,
+      "offsetY": 16,
+      "assertedEvents": [
+        {
+          "type": "navigation",
+          "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/r2/overview",
+          "title": "R2 Overview | Cloudflare"
+        }
+      ]
+    },
+    {
+      "type": "click",
+      "target": "main",
+      "selectors": [
+        [
+          "aria/Create bucket[role=\"button\"]"
+        ],
+        [
+          "[data-testid=\"r2-create-bucket\"]"
+        ],
+        [
+          "main header > a.c_button"
+        ],
+        [
+          "xpath//html/body/div[1]/div/main/header/a"
+        ]
+      ],
+      "offsetX": 67,
+      "offsetY": 18,
+      "assertedEvents": [
+        {
+          "type": "navigation",
+          "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/r2/new",
+          "title": "Create a bucket | Cloudflare"
+        }
+      ]
+    },
+    {
+      "type": "click",
+      "target": "main",
+      "selectors": [
+        [
+          "aria/Bucket name[role=\"textbox\"]"
+        ],
+        [
+          "aria/Bucket name"
+        ],
+        [
+          "#bucket-name"
+        ],
+        [
+          "main form input[name=\"name\"]"
+        ],
+        [
+          "xpath//html/body/div[1]/div/main/form/div[1]/input"
+        ]
+      ],
+      "offsetX": 240,
+      "offsetY": 20
+    },
+    {
+      "type": "change",
+      "target": "main",
+      "selectors": [
+        [
+          "aria/Bucket name[role=\"textbox\"]"
+        ],
+        [
+          "aria/Bucket name"
+        ],
+        [
+          "#bucket-name"
+        ],
+        [
+          "main form input[name=\"name\"]"
+        ],
+        [
+          "xpath//html/body/div[1]/div/main/form/div[1]/input"
+        ]
+      ],
+      "value": "team-videos"
+    },
+    {
+      "type": "keyDown",
+      "target": "main",
+      "key": "Enter",
+      "assertedEvents": [
+        {
+          "type": "navigation",
+          "url": "https://dash.cloudflare.com/5f2c0a9d8e7b6a5f4c3d2e1f0a9b8c7d/r2/default/buckets/team-videos",
+          "title": "team-videos | R2 | Cloudflare"
+        }
+      ]
+    },
+    {
+      "type": "keyUp",
+      "target": "main",
+      "key": "Enter"
+    }
+  ]
+}

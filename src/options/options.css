@@ -82,6 +82,17 @@ label.opt-label {
   flex: none;
 }
 
+.opt-row-note {
+  min-height: 0;
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+
+.opt-note {
+  margin: 0;
+  min-height: 1lh;
+}
+
 .opt-row-field {
   display: block;
 }

@@ -111,6 +111,77 @@ function micStream(deviceId) {
 }
 
 /**
+ * @typedef {Object} Narration The microphone of a steps-only capture: heard for the transcript
+ *   only, never recorded to a file (no MediaRecorder, no video).
+ * @property {AudioContext} audioContext
+ * @property {AudioNode} mixBus The mic after its gain (for the transcript tap).
+ * @property {(muted: boolean) => void} setMicMuted
+ * @property {(callback: () => void) => void} onEnded Calls back once when the mic track ends (unplugged).
+ * @property {() => number} micLevelDb Current mic RMS in dBFS.
+ * @property {() => void} release Stops the mic and closes the audio context.
+ */
+
+/**
+ * Opens the microphone for a steps-only capture. Resolves null when the mic is not available
+ * (the capture then goes on without narration).
+ * @param {string|null} deviceId
+ * @returns {Promise<Narration|null>}
+ */
+export async function acquireNarration(deviceId) {
+  /** @type {MediaStream} */
+  let mic;
+  try {
+    mic = await micStream(deviceId);
+  } catch {
+    return null;
+  }
+  /** @type {AudioContext|null} */
+  let audioContext = null;
+  /** @type {GainNode} */
+  let micGain;
+  /** @type {AnalyserNode} */
+  let analyser;
+  try {
+    audioContext = new AudioContext();
+    await audioContext.resume().catch(() => undefined);
+    const node = audioContext.createMediaStreamSource(mic);
+    micGain = audioContext.createGain();
+    analyser = audioContext.createAnalyser();
+    analyser.fftSize = 2048;
+    node.connect(analyser);
+    node.connect(micGain);
+  } catch {
+    // The graph could not be built: never leave the microphone open.
+    for (const track of mic.getTracks()) track.stop();
+    void audioContext?.close().catch(() => undefined);
+    return null;
+  }
+  const ctx = audioContext;
+  const samples = new Float32Array(analyser.fftSize);
+  return {
+    audioContext: ctx,
+    mixBus: micGain,
+    onEnded(callback) {
+      mic.getAudioTracks()[0]?.addEventListener('ended', callback, { once: true });
+    },
+    setMicMuted(muted) {
+      micGain.gain.value = muted ? 0 : 1;
+    },
+    micLevelDb() {
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const s of samples) sum += s * s;
+      const rms = Math.sqrt(sum / samples.length);
+      return rms > 0 ? 20 * Math.log10(rms) : -Infinity;
+    },
+    release() {
+      for (const track of mic.getTracks()) track.stop();
+      void ctx.close().catch(() => undefined);
+    },
+  };
+}
+
+/**
  * The size to record a tab at: its own size in device pixels, shrunk to fit the quality size
  * (aspect kept, even numbers), never bigger. Asked for a bigger size, Chrome scales the tab up.
  * @param {{ width: number, height: number }|null} tab

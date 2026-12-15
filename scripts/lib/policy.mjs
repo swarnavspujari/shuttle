@@ -249,8 +249,10 @@ const RESTRICTED_APIS = [
     // The permission prompt needs a click on an extension page. The popup asks for the
     // all-pages access once, options has the switch, and setup asks for the server address.
     pattern: /\bpermissions\s*(?:\?\.|\.)\s*request\b/g,
-    allowed: ['src/popup/', 'src/options/', 'src/setup/'],
-    message: 'permissions.request is allowed only in src/popup/, src/options/ and src/setup/',
+    allowed: ['src/popup/', 'src/options/', 'src/setup/', 'src/review/check-panel.js'],
+    message:
+      'permissions.request is allowed only in src/popup/, src/options/, src/setup/ and ' +
+      'src/review/check-panel.js',
   },
   {
     pattern: /\bpermissions\s*(?:\?\.|\.)\s*remove\b/g,

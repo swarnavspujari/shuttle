@@ -3,7 +3,8 @@ import { toEdited } from './edits.js';
 import { writeInstruction } from './instructions.js';
 import { cleanUrl, urlPattern } from './redact.js';
 import { rankSelectors } from './selectors.js';
-import { cleanLine, truncate } from './text.js';
+import { cleanLine, stripControl, truncate } from './text.js';
+import { attachNarration, hidePrivateText, MAX_SAID } from './transcript.js';
 import { hostOf } from './urls.js';
 
 /**
@@ -13,6 +14,7 @@ import { hostOf } from './urls.js';
  * @typedef {import('../shared/types.js').Selector} Selector
  * @typedef {import('../shared/types.js').RedactedKind} RedactedKind
  * @typedef {import('../shared/types.js').Edits} Edits
+ * @typedef {import('../shared/types.js').Transcript} Transcript
  * @typedef {{ url: string, urlPattern: string, title: string }} PageInfo
  * @typedef {{ x: number, y: number, width: number, height: number }} Box
  * @typedef {Object} PatternTarget
@@ -43,6 +45,10 @@ import { hostOf } from './urls.js';
  * @property {string|null} screenshot
  * @property {string} instruction
  * @property {boolean} edited
+ * @property {string|null} [section] A heading that starts a new section at this step (1 to 80
+ *   characters). Author-set. A missing key is the same as null.
+ * @property {string|null} [note] The author's tip or warning for this step (1 to 500 characters).
+ * @property {string|null} [said] The narration spoken around this step (1 to 600 characters).
  * @typedef {Object} Pattern
  * @property {'shuttle.pattern'} schema
  * @property {1} schemaVersion
@@ -66,6 +72,8 @@ const ACTIONS = Object.freeze(['click', 'type', 'select', 'check', 'uncheck', 'p
 const KINDS = Object.freeze(['password', 'card', 'code', 'secret', 'email', 'custom', 'private-field']);
 const SELECTOR_KINDS = Object.freeze(['role', 'testid', 'label', 'id', 'text', 'css', 'xpath']);
 const MAX_STEPS = 300;
+const MAX_SECTION = 80;
+const MAX_NOTE = 500;
 const SIGN_IN = /log ?in|sign ?in|auth/i;
 
 /** Field order of every object in pattern.json (pattern-format 1 and 5.1). */
@@ -75,7 +83,7 @@ const ORDER = Object.freeze({
   video: ['link', 'durationMs'],
   viewport: ['width', 'height', 'devicePixelRatio'],
   hiddenValue: ['step', 'kind', 'field'],
-  step: ['index', 'id', 'action', 'timestampMs', 'videoMs', 'page', 'frame', 'target', 'value', 'key', 'redacted', 'redactedKind', 'after', 'screenshot', 'instruction', 'edited'],
+  step: ['index', 'id', 'action', 'timestampMs', 'videoMs', 'page', 'frame', 'target', 'value', 'key', 'redacted', 'redactedKind', 'after', 'screenshot', 'instruction', 'edited', 'section', 'note', 'said'],
   page: ['url', 'urlPattern', 'title'],
   frame: ['url', 'selectors'],
   target: ['role', 'name', 'tag', 'text', 'label', 'placeholder', 'inputType', 'selectors', 'bbox', 'inShadowDom'],
@@ -415,6 +423,51 @@ function pageAfter(step, opened, next) {
 }
 
 /**
+ * @param {unknown} v A section heading as stored.
+ * @returns {string|null} One line of at most 80 characters, or null when empty.
+ */
+function sectionOf(v) {
+  return lineOrNull(v, MAX_SECTION);
+}
+
+/**
+ * @param {unknown} v A note as stored.
+ * @returns {string|null} The note with control characters removed (line breaks stay), at most 500
+ *   characters, or null when empty.
+ */
+function noteOf(v) {
+  if (typeof v !== 'string') return null;
+  const note = truncate(stripControl(v).trim(), MAX_NOTE);
+  return note === '' ? null : note;
+}
+
+/**
+ * The heading of each kept step. A heading on a step that is left out (trimmed, cut, or a
+ * navigation the step before caused) moves to the next kept step, unless that step has its own.
+ * @param {Record<string, any>[]} all Every step in order, not deleted.
+ * @param {Record<string, any>[]} kept The steps that stay.
+ * @returns {Map<Record<string, any>, string>}
+ */
+function sectionsOf(all, kept) {
+  const stay = new Set(kept);
+  /** @type {Map<Record<string, any>, string>} */
+  const out = new Map();
+  /** @type {string|null} */
+  let carried = null;
+  for (const s of all) {
+    const own = sectionOf(s['section']);
+    if (!stay.has(s)) {
+      if (own !== null) carried = own;
+      continue;
+    }
+    const heading = own ?? carried;
+    carried = null;
+    if (heading !== null) out.set(s, heading);
+  }
+  return out;
+}
+
+/**
  * Builds the Pattern from a recorded video's steps.
  *
  * `steps` are in order and not deleted. Steps inside a trimmed or cut part are left out
@@ -428,16 +481,23 @@ function pageAfter(step, opened, next) {
  * @param {{ video: { id: string, kind: 'video'|'steps', durationMs: number, edits?: Edits,
  *   viewport?: { width: number, height: number, devicePixelRatio: number }|null },
  *   steps: Record<string, any>[], title: string, createdAt: string, appVersion: string,
- *   browser: string, link?: string|null, durationMs: number, goal?: string }} input
- *   `durationMs` is the length after edits; `video.durationMs` is the original's.
+ *   browser: string, link?: string|null, durationMs: number, goal?: string,
+ *   transcript?: Transcript|null, redaction?: { hideEmails?: boolean, words?: string[] } }} input
+ *   `durationMs` is the length after edits; `video.durationMs` is the original's. `transcript`
+ *   is in edited time for a video (`mapTranscript`) and in the session clock for a Pattern without
+ *   video; each step gets the narration around it as `said` (`attachNarration`), hidden the way
+ *   a typed value is with the user's `redaction` settings. A step's `section` and `note` are the
+ *   author's and are hidden the same way (the stored text stays as typed); the three keys are
+ *   left out when empty.
  * @returns {Pattern}
  */
-export function buildPattern({ video, steps, title, createdAt, appVersion, browser, link = null, durationMs, goal }) {
+export function buildPattern({ video, steps, title, createdAt, appVersion, browser, link = null, durationMs, goal, transcript = null, redaction }) {
   const cleanTitle = cleanLine(title, 120) || 'Untitled';
   const viewport = video.viewport ?? steps.find((s) => s['viewport'])?.['viewport'] ?? { width: 1280, height: 720, devicePixelRatio: 1 };
   const vp = { width: int(viewport.width), height: int(viewport.height), devicePixelRatio: Number(viewport.devicePixelRatio) || 1 };
 
   const pairs = pairSteps(video, steps);
+  const headings = sectionsOf(steps, pairs.map((p) => p.step));
   /** @type {PatternStep[]} */
   const built = pairs.map(({ step: s, opened }, i) => {
     const index = i + 1;
@@ -471,8 +531,23 @@ export function buildPattern({ video, steps, title, createdAt, appVersion, brows
     // one from an older version (or from before its step lost a caused navigation) is not reused.
     const written = s['edited'] && typeof s['instruction'] === 'string' ? cleanLine(s['instruction'], 300) : '';
     step.instruction = written !== '' ? written : writeInstruction(step, vp);
+    // What the author typed stays as typed in the stored step; what is published is hidden the way
+    // a typed value is (emails with the setting, cards, codes, the user's words).
+    const section = headings.get(s) ?? null;
+    if (section !== null) step.section = truncate(hidePrivateText(section, redaction), MAX_SECTION);
+    const note = noteOf(s['note']);
+    if (note !== null) step.note = truncate(hidePrivateText(note, redaction), MAX_NOTE);
     return step;
   });
+
+  // The narration around each step (a transcript that is not complete yet gives fewer cues).
+  if (transcript && transcript.cues.length > 0) {
+    const { said } = attachNarration(built, transcript.cues, redaction);
+    for (const [i, text] of said.entries()) {
+      const step = built[i];
+      if (step && text !== null) step.said = text;
+    }
+  }
 
   /** @type {Pattern['hiddenValues']} */
   const hiddenValues = built
@@ -642,6 +717,14 @@ function checkStep(s, i, errors) {
   }
   if (!isStr(s['instruction'], 1, 300)) errors.push(`${where}.instruction must be 1 to 300 characters`);
   if (typeof s['edited'] !== 'boolean') errors.push(`${where}.edited must be true or false`);
+  // Optional (pattern-format 1.2): a missing key is the same as null.
+  for (const [field, max] of /** @type {const} */ ([['section', MAX_SECTION], ['note', MAX_NOTE], ['said', MAX_SAID]])) {
+    const v = s[field];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== 'string' || v.length < 1 || Array.from(v).length > max) {
+      errors.push(`${where}.${field} must be null or 1 to ${max} characters`);
+    }
+  }
 }
 
 /**

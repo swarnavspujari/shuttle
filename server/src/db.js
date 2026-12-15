@@ -14,6 +14,8 @@ import { iso } from './http.js';
  * @property {string|null} media_key
  * @property {number} [media_hidden] 1 while a trim hides the shared copy (migration 0003)
  * @property {number} [media_final] 0 while the served file is the streamed live copy, 1 once it is the finished file (migration 0004; older rows are 1)
+ * @property {number} [keep_media] 1 = pinned: retention never removes the media (migration 0005; older rows are 0)
+ * @property {number|null} [media_removed_at] epoch ms the retention rule removed the media, or null (migration 0005)
  * @property {string|null} media_type
  * @property {number} media_bytes
  * @property {number} files_bytes
@@ -82,6 +84,10 @@ export function videoInfo(v, origin) {
     expiresAt: iso(/** @type {number} */ (v.expires_at)),
     allowDownload: v.allow_download === 1,
     revoked: v.revoked_at !== null,
+    // Absent while migration 0005 is not applied (an unmigrated D1): the extension then hides the
+    // pin and the "removed" badge, as it does for a 0.2 server.
+    ...(v.keep_media === undefined ? {} : { keepMedia: v.keep_media === 1 }),
+    ...(v.media_removed_at === undefined ? {} : { mediaRemovedAt: iso(v.media_removed_at) }),
     viewCount: v.view_count,
     createdAt: iso(v.created_at),
     updatedAt: iso(v.updated_at),
@@ -89,7 +95,7 @@ export function videoInfo(v, origin) {
 }
 
 /**
- * Recomputes and stores `status` (10.2): recording = no complete media yet; processing = an open
+ * Recomputes and stores `status` (10.2): recording = no complete media yet (and none removed); processing = an open
  * upload with hidePrevious, or a steps video without pattern.json; ready otherwise.
  * @param {D1Database} db
  * @param {string} id
@@ -111,7 +117,8 @@ export async function refreshStatus(db, id, now) {
         .prepare("SELECT 1 AS x FROM uploads WHERE video_id = ? AND state = 'open' AND hide_previous = 1 LIMIT 1")
         .bind(id)
         .first());
-    status = hiding ? 'processing' : v.media_key ? 'ready' : 'recording';
+    // A video whose media the retention rule removed stays ready: no media_key does not mean recording.
+    status = hiding ? 'processing' : v.media_key || v.media_removed_at ? 'ready' : 'recording';
   }
   if (status !== v.status) {
     await db.prepare('UPDATE videos SET status = ?, updated_at = ? WHERE id = ?').bind(status, now, id).run();
@@ -201,4 +208,98 @@ export function caps(env) {
     total: Number(env.MAX_TOTAL_BYTES || 9_000_000_000),
     video: Number(env.MAX_VIDEO_BYTES || 4_000_000_000),
   };
+}
+
+/**
+ * True when D1 says a table or column is missing: a Worker of this version running on a database
+ * that does not have its newest migration yet (the owner updated the Worker, not the database).
+ * @param {unknown} e
+ * @returns {boolean}
+ */
+export function isMissingSchema(e) {
+  return /no such (table|column)|has no column named/i.test(e instanceof Error ? e.message : String(e));
+}
+
+/**
+ * The owner's settings row (migration 0005). `removeMediaAfterDays` is null (never), 30, 90 or 365.
+ * @param {D1Database} db
+ * @returns {Promise<{ removeMediaAfterDays: number|null }|null>} Null when the table is missing
+ *   (migration 0005 not applied): the feature is unavailable, as on a 0.2 server.
+ */
+export async function getSettings(db) {
+  try {
+    const row = await db.prepare('SELECT remove_media_after_days AS d FROM owner_settings WHERE id = 1').first();
+    return { removeMediaAfterDays: row && row.d !== null && row.d !== undefined ? Number(row.d) : null };
+  } catch (e) {
+    if (isMissingSchema(e)) return null;
+    throw e;
+  }
+}
+
+/**
+ * @param {D1Database} db
+ * @param {number|null} days
+ * @param {number} now
+ */
+export async function setRemoveMediaAfterDays(db, days, now) {
+  await db
+    .prepare(
+      `INSERT INTO owner_settings (id, remove_media_after_days, updated_at) VALUES (1, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET remove_media_after_days = excluded.remove_media_after_days,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(days, now)
+    .run();
+}
+
+const DAY_MS = 24 * 3600 * 1000;
+
+/**
+ * The rule "remove videos after N days" (contracts 10.8) selects videos whose media is still
+ * there, that are not pinned, have no open upload and were created more than N days ago. A link
+ * that expired or was revoked more than N days ago is always among them (it was created before
+ * it expired or was turned off), so no separate test is needed. Files (Pattern, pictures,
+ * transcript, poster) are never touched. The two queries below repeat the same test, because SQL
+ * text is never built from pieces here (server/test/policy.test.js T-08).
+ */
+
+/**
+ * The next videos the rule removes, oldest first.
+ * @param {D1Database} db
+ * @param {number} days
+ * @param {number} now
+ * @param {number} limit
+ * @returns {Promise<{ id: string, media_key: string }[]>}
+ */
+export async function removableMedia(db, days, now, limit) {
+  const rows = await db
+    .prepare(
+      `SELECT id, media_key FROM videos
+       WHERE media_key IS NOT NULL AND keep_media = 0 AND created_at < ?
+         AND NOT EXISTS (SELECT 1 FROM uploads u WHERE u.video_id = videos.id AND u.state = 'open')
+       ORDER BY created_at ASC, id ASC LIMIT ?`,
+    )
+    .bind(now - days * DAY_MS, limit)
+    .all();
+  return /** @type {any[]} */ (rows.results || []);
+}
+
+/**
+ * What the rule would remove now (the preview on the options page and `usage.freeableBytes`).
+ * @param {D1Database} db
+ * @param {number|null} days null = no rule
+ * @param {number} now
+ * @returns {Promise<{ videos: number, bytes: number }>}
+ */
+export async function freeableMedia(db, days, now) {
+  if (days === null) return { videos: 0, bytes: 0 };
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS videos, COALESCE(SUM(media_bytes), 0) AS bytes FROM videos
+       WHERE media_key IS NOT NULL AND keep_media = 0 AND created_at < ?
+         AND NOT EXISTS (SELECT 1 FROM uploads u WHERE u.video_id = videos.id AND u.state = 'open')`,
+    )
+    .bind(now - days * DAY_MS)
+    .first();
+  return { videos: Number(row.videos), bytes: Number(row.bytes) };
 }

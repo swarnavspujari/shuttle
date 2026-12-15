@@ -7,6 +7,7 @@
  */
 
 import { PATHS } from '../shared/constants.js';
+import { migrateSettings } from '../shared/settings.js';
 import { MSG, TARGET, routeCheck, toErrorResponse } from '../shared/protocol.js';
 import { PROGRESS_KEY, REC_KEY, getRecState } from '../shared/state.js';
 import { closeIfIdle, ensureOffscreen, forwardJob, recoverIfNeeded } from './offscreen.js';
@@ -19,7 +20,7 @@ import {
   startRecording,
 } from './record.js';
 import { frameHello, frameLayout, isTabSession, mountUi, openReview, setBadge, unmountUi, updateUi } from './ui.js';
-import { onStepEvent, onStepPreshot, startSteps, stopSteps } from './steps.js';
+import { checkStep, onStepEvent, onStepPreshot, startSteps, stopSteps } from './steps.js';
 
 /** @typedef {import('../shared/types.js').RecState} RecState */
 
@@ -110,6 +111,8 @@ async function handle(msg, sender) {
       return onStepEvent(/** @type {any} */ (msg), sender);
     case MSG.STEP_PRESHOT:
       return onStepPreshot(/** @type {any} */ (msg), sender);
+    case MSG.CHECK_STEP:
+      return checkStep(/** @type {any} */ (msg));
     case MSG.INJECT_UI: {
       const rec = await getRecState();
       if (!rec || rec.tabId !== msg['tabId'] || !isTabSession(rec)) return { injected: false };
@@ -131,6 +134,8 @@ async function handle(msg, sender) {
       return {};
     case MSG.JOB_KICK:
       return forwardJob(MSG.KICK, { videoId: msg['videoId'] });
+    case MSG.JOB_HIDE:
+      return forwardJob(MSG.HIDE_CHANGED, {});
     case MSG.JOB_RETRY:
       return forwardJob(MSG.RETRY, { videoId: msg['videoId'], job: msg['job'] });
     case MSG.JOB_DELETE:
@@ -193,5 +198,8 @@ chrome.runtime.onStartup.addListener(() => {
 chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === 'install') {
     void chrome.tabs.create({ url: chrome.runtime.getURL(PATHS.welcome) });
+  } else if (details.reason === 'update') {
+    // The "hide emails" copy for the offscreen document (written on settings saves only before 0.3).
+    void migrateSettings().catch(() => undefined);
   }
 });

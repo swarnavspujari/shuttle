@@ -3,7 +3,7 @@
 import { fileKey } from '../storage.js';
 import { htmlResponse } from '../viewer/layout.js';
 import { shotSize, stepsFromPattern, transcriptFrom, viewerDocument } from '../viewer/page.js';
-import { gate } from './viewer-gate.js';
+import { gate, isMediaRemoved } from './viewer-gate.js';
 
 /** @typedef {import('../types.js').RouteContext} RouteContext */
 
@@ -49,6 +49,10 @@ export async function page(rc) {
     // A screenshot that was not sent (yet) is left out instead of showing a broken image.
     steps: stepsFromPattern(pattern).map((s) => (s.screenshot && !files.has(s.screenshot) ? { ...s, screenshot: null } : s)),
     shot: shotSize(pattern),
+    // The column does not exist on a 0.2 database: undefined is "not removed".
+    mediaRemoved: isMediaRemoved(v),
+    goal: pattern && typeof pattern.goal === 'string' ? pattern.goal : '',
+    link: `${new URL(rc.request.url).origin}/v/${v.slug}`,
   });
   return htmlResponse(doc);
 }

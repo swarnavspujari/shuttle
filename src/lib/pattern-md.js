@@ -1,6 +1,6 @@
 // @ts-check
 import { pageName } from './pattern.js';
-import { cleanLine } from './text.js';
+import { cleanLine, stripControl } from './text.js';
 import { formatLongDate } from './time.js';
 
 /**
@@ -31,6 +31,25 @@ function escapeLoose(s) {
 }
 
 /**
+ * A block quote that starts with a label; a text with several lines keeps them.
+ * @param {string} label "Note" or "Said".
+ * @param {string} value
+ * @returns {string}
+ */
+function quote(label, value) {
+  const lines = cleanText(value).split('\n').map((line) => escapeMarkdown(line));
+  return lines.map((line, i) => (i === 0 ? `> ${label}: ${line}` : `> ${line}`)).join('\n');
+}
+
+/**
+ * @param {string} s
+ * @returns {string} The text without control and direction characters; line breaks stay.
+ */
+function cleanText(s) {
+  return stripControl(s).trim();
+}
+
+/**
  * @param {Pattern} p
  * @returns {string} The file text: `\n` line endings, one newline at the end.
  */
@@ -54,6 +73,7 @@ export function renderPatternMarkdown(p) {
   if (facts.length > 0) blocks.push(facts.join('\n'));
 
   for (const step of p.steps) {
+    if (step.section) blocks.push(`## Section: ${escapeMarkdown(text(step.section, 80))}`);
     const instruction = escapeMarkdown(text(step.instruction, 300));
     blocks.push(`## ${step.index}. ${instruction}`);
     if (step.redacted) blocks.push('The value was hidden when this was recorded.');
@@ -61,6 +81,8 @@ export function renderPatternMarkdown(p) {
     blocks.push(step.screenshot ? `![Step ${step.index}: ${instruction}](${step.screenshot})` : 'No picture.');
     const page = `Page: ${escapeLoose(text(step.page.urlPattern || step.page.url))}`;
     blocks.push(step.after ? `${page}\nThen: the ${escapeLoose(pageName(step.after))} opens.` : page);
+    if (step.note) blocks.push(quote('Note', step.note));
+    if (step.said) blocks.push(quote('Said', text(step.said, 600)));
   }
 
   if (p.expectedResult) blocks.push(`**Done when:** ${escapeLoose(text(p.expectedResult, 300))}`);

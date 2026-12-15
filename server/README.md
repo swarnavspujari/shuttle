@@ -129,7 +129,15 @@ version online. If a database change fails, it stops before the new version goes
 finds no Shuttle server in the account you are signed in to, it stops and tells you to run
 `npm run setup`.
 
-Your videos, links and secrets are kept. Shuttle 0.2.0 needs this update for Safari and iPhone
+The share page is a document (0.3): a Pattern's sections, notes and what the author said show under each step, a video link
+with sections gets a chapter list and a generated `/v/{slug}/chapters.vtt` (nothing extra is stored), "Print or save as PDF"
+gives a clean printout, and a link whose video was removed to save space keeps showing its steps.
+
+Your videos, links and secrets are kept. Shuttle 0.3.0 needs this update for the new share page and the
+optional "Remove videos after" rule: it adds migration `0005_retention.sql` (applied by `npm run update`
+before it deploys). Until you update, the extension hides the rule and the share page stays as it was.
+
+Shuttle 0.2.0 needs this update for Safari and iPhone
 viewers: it adds one database column (migration `0004_media_final.sql`, applied by `npm run update`) so the
 link page can tell the copy that is streamed while you record from the finished MP4, and shows "almost
 ready" instead of a dead player until the MP4 is there. Until you update, those viewers can see the
@@ -153,6 +161,28 @@ Shuttle is built to run on Cloudflare's free plan and never bill by surprise. Wh
 | D1: 100,000 rows written a day | about 3 rows per view, ~20 per video | — | views stop counting for the day; watching works |
 
 Upgrading to Workers Paid ($5/month) lifts the request and CPU limits; Shuttle needs no change.
+
+### Remove old videos to save space (off by default)
+
+Video is most of what you store: about 7 MB for each minute, against about 0.5 MB for the steps,
+pictures and transcript. So the free 10 GB fills with videos long before it fills with anything else.
+In Shuttle's settings, **Server storage** has **Remove videos after: Never / 30 days / 90 days / 1 year**.
+It is **Never** until you change it, and Shuttle asks first, because a deleted video can't be brought back.
+
+When you turn it on, once a day (03:17 UTC) your server deletes the video file of every video older
+than that. The steps, pictures, transcript and link stay, and the link page says "Video removed". It
+removes at most 28 videos a run (the free plan allows 50 database queries a run, and the pass keeps to
+30), oldest first, so a big backlog takes several nights. It skips a video that is still sending, and never
+touches one you pinned (**Keep video** in the library). A link that expired or was turned off is
+removed on the same schedule (it is always older than the rule). The page shows "Would remove 3
+videos, 2.5 GB" before you confirm. Needs the 0.3 server: run `npm run update` (it applies `0005_retention.sql` **before** it puts the new
+code online). If the migration is missing (a plain `wrangler deploy` without it), the new code treats
+the rule as unavailable instead of failing: sending videos and the link keep working, the setting and
+the pin are not shown (as on a 0.2 server), and nothing is removed. Run `npm run update` to turn them on.
+
+A video whose file was removed **stays removed**. If you trim or edit it later, the edit stays on your
+computer; Shuttle does not send the video again, because the next night's run would delete it again.
+Steps and notes you change still update the link.
 
 ### Storage is shared with your other buckets
 
@@ -212,6 +242,8 @@ Pick a password that is not a common word.
 - Videos and files sit in a private storage bucket with no public address. People only reach
   them through your server, which checks the link every time: turned off, stopped working,
   password, still sending.
+- Nothing is deleted on a schedule unless you turn on **Remove videos after** (it is off). Then only
+  the video file goes: the steps, pictures and transcript stay.
 - A trim or cut hides the link ("almost ready") until the trimmed file is in place. Then the
   server deletes the old file, and Shuttle deletes the steps, pictures and transcript parts inside
   the parts you cut. Anyone who opened the link before the trim may have seen the whole video.

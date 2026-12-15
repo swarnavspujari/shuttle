@@ -24,7 +24,9 @@ const USER_SCROLL_HOLD_MS = 5000;
  */
 
 /**
- * @param {{ seekEdited: (ms: number) => void, onSetup: () => void, onRetry: () => void }} o
+ * @param {{ seekEdited: ((ms: number) => void)|null, onSetup: () => void, onRetry: () => void }} o
+ *   `seekEdited` is null when there is no video to seek (a steps capture with narration): the lines
+ *   then show their time as plain text.
  */
 export function createTranscriptTab(o) {
   const panel = h('div', { class: 'rv-transcript' });
@@ -132,6 +134,9 @@ export function createTranscriptTab(o) {
           text.append(piece.text);
         }
       }
+      const seek = o.seekEdited;
+      const timeEl = h('span', { class: 'n-tline-time' }, time.formatDuration(cue.startMs));
+      if (!seek) return h('div', { class: 'n-tline rv-tline rv-tline-static' }, timeEl, text);
       const line = h(
         'button',
         {
@@ -139,11 +144,11 @@ export function createTranscriptTab(o) {
           class: 'n-tline rv-tline',
           'aria-current': i === activeIndex ? 'true' : null,
         },
-        h('span', { class: 'n-tline-time' }, time.formatDuration(cue.startMs)),
+        timeEl,
         text,
       );
       line.addEventListener('click', () => {
-        o.seekEdited(cue.startMs);
+        seek(cue.startMs);
         setActive(i, false);
       });
       return line;

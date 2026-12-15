@@ -1,7 +1,7 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activeCueIndex, mapTranscript, searchTranscript, stitchSegments, toPlainText, toVtt, validateTranscript } from '../../../src/lib/transcript.js';
+import { activeCueIndex, attachNarration, mapTranscript, searchTranscript, stitchSegments, toPlainText, toVtt, validateTranscript } from '../../../src/lib/transcript.js';
 
 /** @param {number} n @param {number} startMs @param {[number, number, string][]} cues @param {string} [language] */
 const seg = (n, startMs, cues, language = 'en') => ({
@@ -166,4 +166,107 @@ test('activeCueIndex: start included, end excluded, gaps give -1', () => {
   assert.equal(activeCueIndex(t, 5500), 2);
   assert.equal(activeCueIndex(t, 6000), -1);
   assert.equal(activeCueIndex({ ...t, cues: [] }, 100), -1);
+});
+
+// ---- attachNarration (pattern-format 1.2 `said`) ----
+
+/** @param {...number} ms @returns {{ videoMs: number, timestampMs: number }[]} Steps at those video times. */
+const stepsAt = (...ms) => ms.map((videoMs) => ({ videoMs, timestampMs: videoMs + 5000 }));
+/** @param {[number, string][]} list @returns {import('../../../src/shared/types.js').Cue[]} */
+const cuesOf = (list) => list.map(([startMs, text]) => ({ startMs, endMs: startMs + 2000, text }));
+
+test('attachNarration: no transcript or no steps gives nothing', () => {
+  assert.deepEqual(attachNarration(stepsAt(1000, 5000), null).said, [null, null]);
+  assert.deepEqual(attachNarration(stepsAt(1000), []).said, [null]);
+  const none = attachNarration([], cuesOf([[0, 'Hi']]));
+  assert.deepEqual(none, { said: [], at: [-1] });
+});
+
+test('attachNarration: a cue goes to the first step with cue.startMs <= stepTime + 1000', () => {
+  const r = attachNarration(stepsAt(10_000, 20_000), cuesOf([[0, 'Before the first.'], [11_000, 'Just after the first.'], [11_001, 'Between.'], [19_500, 'Right before the second.']]));
+  assert.deepEqual(r.said, ['Before the first. Just after the first.', 'Between. Right before the second.']);
+  assert.deepEqual(r.at, [0, 0, 1, 1]);
+});
+
+test('attachNarration: trailing cues attach to the last step only within 5 s of it', () => {
+  const r = attachNarration(stepsAt(10_000, 20_000), cuesOf([[24_000, 'Soon after.'], [25_000, 'Still within.'], [25_001, 'Too late.'], [60_000, 'Much later.']]));
+  assert.deepEqual(r.said, [null, 'Soon after. Still within.']);
+  assert.deepEqual(r.at, [1, 1, -1, -1]);
+});
+
+test('attachNarration: a Pattern without video uses timestampMs and the session clock', () => {
+  const steps = [{ videoMs: null, timestampMs: 4000 }, { videoMs: null, timestampMs: 12_000 }];
+  const r = attachNarration(steps, cuesOf([[3000, 'Intro.'], [9000, 'Middle.'], [13_500, 'End.']]));
+  assert.deepEqual(r.said, ['Intro.', 'Middle. End.']);
+  // One step with no video time makes all of them use timestampMs.
+  const mixed = attachNarration([{ videoMs: 100, timestampMs: 4000 }, { videoMs: null, timestampMs: 12_000 }], cuesOf([[3000, 'A.']]));
+  assert.deepEqual(mixed.said, ['A.', null]);
+});
+
+test('attachNarration: the edited transcript after cuts lines up with videoMs (a cut step and a cut cue are gone)', () => {
+  // 0-10 s kept, 10-20 s cut, 20-30 s kept: edited time 10-20 s. Original steps at 5 s, 15 s, 25 s;
+  // the step in the cut part is not in the Pattern, so only the first and third are listed.
+  const edits = { trimStartMs: 0, trimEndMs: null, cuts: [{ startMs: 10_000, endMs: 20_000 }] };
+  const t = mapTranscript(
+    { version: 1, language: 'en', durationMs: 30_000, cues: cuesOf([[4000, 'One.'], [12_000, 'Said in the cut.'], [24_000, 'Three.']]) },
+    edits,
+    30_000,
+  );
+  assert.deepEqual(t.cues.map((c) => c.text), ['One.', 'Three.']);
+  const r = attachNarration(stepsAt(5000, 14_000), t.cues);
+  assert.deepEqual(r.said, ['One.', 'Three.']);
+});
+
+test('attachNarration: each cue is used once, joined with spaces, cut to 600 characters on a word boundary', () => {
+  const long = 'Then click the next button and wait for the page to load. '.repeat(15).trim();
+  const r = attachNarration(stepsAt(10_000), cuesOf([[0, long], [1000, 'tail words']]));
+  const said = r.said[0] ?? '';
+  assert.ok(Array.from(said).length <= 600);
+  assert.ok(said.endsWith('\u2026') && !said.includes('tail'), said.slice(-12));
+  assert.ok(/(load|page|to|the|and|for|wait|click|next|button|Then)\u2026$/.test(said), `whole word before the ellipsis: ${said.slice(-12)}`);
+  // 600 characters or fewer: unchanged.
+  const exact = 'x'.repeat(598) + ' a';
+  assert.equal(Array.from(exact).length, 600);
+  assert.equal(attachNarration(stepsAt(10_000), cuesOf([[0, exact]])).said[0], exact);
+  // One word longer than the cap is cut mid-word.
+  const solid = attachNarration(stepsAt(10_000), cuesOf([[0, 'y'.repeat(700)]])).said[0] ?? '';
+  assert.equal(Array.from(solid).length, 600);
+  assert.ok(solid.endsWith('\u2026'));
+});
+
+test('attachNarration: a spoken email, card number and custom word are hidden like typed ones', () => {
+  const steps = stepsAt(10_000);
+  const said = (/** @type {string} */ text, /** @type {Record<string, any>} */ o = {}) => attachNarration(steps, cuesOf([[0, text]]), o).said[0];
+  assert.equal(said('Send it to jo@example.com please.'), 'Send it to [hidden] please.');
+  assert.equal(said('Send it to jo@example.com please.', { hideEmails: false }), 'Send it to jo@example.com please.');
+  assert.equal(said('The card is 4242 4242 4242 4242 today.'), 'The card is [hidden] today.');
+  assert.equal(said('It is Zebulon Labs.', { words: ['zebulon'] }), '[hidden]');
+  assert.equal(said('Nothing private here.'), 'Nothing private here.');
+});
+
+test('attachNarration: a card number split between two cues is hidden (the joined text is checked)', () => {
+  const r = attachNarration(stepsAt(10_000), cuesOf([[0, 'The card number is 4242 4242'], [500, '4242 4242 and that is all.']]));
+  assert.ok(!(r.said[0] ?? '').includes('4242'), r.said[0] ?? '');
+  assert.ok((r.said[0] ?? '').includes('[hidden]'));
+});
+
+test('attachNarration: a spoken code (4 to 8 digits after code, OTP, PIN, passcode or verification) is hidden', () => {
+  const said = (/** @type {string} */ text) => attachNarration(stepsAt(10_000), cuesOf([[0, text]])).said[0];
+  assert.equal(said('My code is 482913, type it in.'), 'My code is [hidden], type it in.');
+  assert.equal(said('The OTP: 1234'), 'The OTP: [hidden]');
+  assert.equal(said('Enter the Verification code 48 29 13 now'), 'Enter the Verification code [hidden] now');
+  assert.equal(said('passcode 12345678'), 'passcode [hidden]');
+  assert.equal(said('your pin is 0000.'), 'your pin is [hidden].');
+  // Not a code: no such word, too few digits, or a longer number.
+  assert.equal(said('There are 482913 rows.'), 'There are 482913 rows.');
+  assert.equal(said('Press code 12 now'), 'Press code 12 now');
+  assert.equal(said('The zip code 123456789012 is long'), 'The zip code 123456789012 is long');
+});
+
+test('attachNarration: steps the author moved are matched by their time, not their place in the list', () => {
+  // The last step (60 s) was moved to the top of the list.
+  const steps = [{ videoMs: 60_000, timestampMs: 60_000 }, { videoMs: 10_000, timestampMs: 10_000 }, { videoMs: 30_000, timestampMs: 30_000 }];
+  const r = attachNarration(steps, cuesOf([[2000, 'Early.'], [25_000, 'Middle.'], [59_000, 'Late.'], [63_000, 'After the end.'], [90_000, 'Far.']]));
+  assert.deepEqual(r.said, ['Late. After the end.', 'Early.', 'Middle.']);
+  assert.deepEqual(r.at, [1, 2, 0, 0, -1]);
 });

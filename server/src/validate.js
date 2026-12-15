@@ -125,6 +125,18 @@ export function validExpiry(v, now) {
   return ms;
 }
 
+/** Values the "remove videos after" rule accepts (null = never). */
+export const RETENTION_DAYS = /** @type {const} */ ([30, 90, 365]);
+
+/** @param {unknown} v @returns {30|90|365|null} */
+export function validRetentionDays(v) {
+  if (v === null) return null;
+  if (typeof v !== 'number' || !RETENTION_DAYS.includes(/** @type {any} */ (v))) {
+    throw new BadRequest('removeMediaAfterDays must be 30, 90, 365 or null.');
+  }
+  return /** @type {30|90|365} */ (v);
+}
+
 /** @param {unknown} v @param {string} field @returns {boolean} */
 export function validBool(v, field) {
   if (typeof v !== 'boolean') throw new BadRequest(`${field} must be true or false.`);
@@ -243,6 +255,9 @@ export function checkTranscript(text) {
   return { language: t.language, cues: t.cues.length };
 }
 
+/** Optional text fields of a Pattern step and their longest length (pattern-format 1.2). */
+const STEP_TEXT_LIMITS = /** @type {const} */ ([['section', 80], ['note', 500], ['said', 600]]);
+
 /**
  * Checks a pattern.json body (contracts 10.4: the server's copy of the size and shape checks).
  * @param {string} text
@@ -263,6 +278,15 @@ export function checkPattern(text) {
     }
     if (s.screenshot !== null && s.screenshot !== undefined && !(typeof s.screenshot === 'string' && STEP_FILE_RE.test(s.screenshot))) {
       throw new BadRequest('pattern.json step screenshot must be null or steps/step-NN.webp.');
+    }
+    // Author notes, section headings and narration (pattern-format 1.2): optional, null or missing
+    // means none. Lengths count characters (code points), as the extension cuts them.
+    for (const [field, max] of STEP_TEXT_LIMITS) {
+      const v = s[field];
+      if (v === null || v === undefined) continue;
+      if (typeof v !== 'string' || v.length < 1 || Array.from(v).length > max) {
+        throw new BadRequest(`pattern.json step ${field} must be null or a string of 1 to ${max} characters.`);
+      }
     }
   }
   return { stepCount: p.steps.length };

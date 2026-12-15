@@ -75,6 +75,7 @@ import * as clipboardModule from '../ui/clipboard.js';
  * @property {(t: Transcript) => string} toVtt
  * @property {(t: Transcript) => string} toPlainText
  * @property {(t: Transcript, q: string) => { cueIndex: number, start: number, end: number }[]} searchTranscript
+ * @property {(text: string, redaction?: { hideEmails?: boolean, words?: string[] }) => string} hidePrivateText
  * @property {(t: Transcript, ms: number) => number} activeCueIndex
  */
 /**
@@ -87,7 +88,8 @@ import * as clipboardModule from '../ui/clipboard.js';
 /**
  * @typedef {Object} PatternLib
  * @property {(o: { video: VideoRecord, steps: StepRecord[], title: string, createdAt: string,
- *   appVersion: string, browser: string, link?: string|null, durationMs: number, goal?: string }) => Pattern} buildPattern
+ *   appVersion: string, browser: string, link?: string|null, durationMs: number, goal?: string,
+ *   transcript?: Transcript|null, redaction?: { hideEmails?: boolean, words?: string[] } }) => Pattern} buildPattern
  * @property {(p: Pattern) => string} serializePattern
  * @property {(index: number) => string} screenshotName
  * @property {(video: VideoRecord, steps: StepRecord[]) => StepRecord[]} patternSteps The steps of

@@ -142,12 +142,24 @@ Components and copy:
   `Button link` "Keep them on every page" (calls `chrome.permissions.request` from this click).
 - Record `Button primary lg`: `record.svg` + "Record" + `Kbd` "Alt+Shift+R" (shows the real shortcut
   from `chrome.commands.getAll()`; hidden when no shortcut is set).
-- "Capture steps only" `Button quiet sm` (`steps.svg`): starts a steps-only session (section 4.6).
+- "Capture steps only" `Button quiet sm` (`steps.svg`): starts a steps-only session (section 4.6) without the microphone: only the Steps only view's Narrate switch narrates.
 - Footer: connected: `server.svg` "Links go to {host}". Not connected: "Saving to this computer
   only." + link button "Set up your server" (opens `src/setup/setup.html`).
 
-Focus order: Library, Settings, source segmented (one tab stop, arrows move), camera select, camera
-toggle, mic select, mic toggle, Capture steps toggle, Record, Capture steps only, footer link.
+- Kind `Segmented` (label "What to capture", above the source segmented): "Video" and "Steps only"
+  (`steps.svg`). Remembers the last kind used (`settings.lastKind`, first run Video). With "Steps
+  only" the popup shows no source, preview, camera or Capture steps toggle: a line "Captures every
+  click as a step-by-step guide. No video is saved.", a mic row named "Narrate" (aria "Narrate",
+  off label "Narrate") with the hint "Narrate (audio is used for the transcript only)", the primary
+  button "Capture steps" (or "Capture steps and narrate") and a quiet "Record video instead". Without
+  a server the Narrate row is off and says it needs one. Both kinds start with one click.
+- One-time hint, a caption line under the bar: "Steps + narration use
+  about a tenth of the storage of a video" with a close button. Gone for good after closing it or the first steps capture
+  (`settings.stepsHintSeen`).
+
+Focus order: Library, Settings, kind segmented, source segmented (one tab stop, arrows move), camera
+select, camera toggle, mic select, mic toggle, Capture steps toggle, Record, Capture steps only,
+footer link.
 Initial focus: Record.
 
 Keyboard: Enter on Record starts. Arrow keys inside `Segmented`. Alt+Shift+R anywhere in the popup
@@ -990,10 +1002,33 @@ step sync and Copy for AI, and `/assets/{version}/player.js` the Shuttle player.
   Download → seek bar and controls → tabs → panel content → footer.
 - Under 1024 px: one column; tabs below the player.
 - Footer: "Shared with Shuttle" (plain text, no link, no logo upsell).
+- Sections, notes, said (0.3, all optional; a Pattern without them looks as above): a step with a
+  `section` has an `h3` heading (`v-section-title`, id `section-{n}`) before its card, numbering keeps
+  running (the heading is not a list item: each run of steps is its own list, with `start`); `note` is a callout under the picture, label "Note:"; `said` is a
+  quieter line, label "Said:". Order inside a step: instruction, picture, note, said, page address,
+  time button. All of it is escaped text.
+- Chapters (video link whose Pattern has a section on a step with a time): under the player a "Chapters"
+  list (`h2`, a `nav` of links, "{time} {section}"), keyboard reachable; a click seeks and plays (without
+  JavaScript the link jumps to the section in the steps); the current chapter has `aria-current="time"`. The
+  `<video>` also gets `<track kind="chapters" src="/v/{slug}/chapters.vtt">`.
+- "Print or save as PDF" (`data-print`, JS only, shown when there are steps), header, after Copy for AI
+  and Download: calls `window.print()`. Before printing (this button or the browser's own Print:
+  `beforeprint`) the step pictures that wait to be scrolled to load now and a hidden Steps tab shows;
+  `afterprint` puts both back. Printout (`@media print`): light colors whatever the system theme; the
+  title, meta line, the Pattern's goal, every step (section heading, instruction, picture at most 110 mm
+  tall and as wide as the page, note, said, page address as text), no player, chapters, tabs, buttons,
+  dialog (the transcript prints only on a page with no video); a step never splits across pages and a section heading stays with its step; at
+  the end "Shared with Shuttle · {link}".
 
 ### 12.2 Steps-only page
 Same header ("{date} · {n} steps"), no player; the steps list is the main column at max 760 px;
-screenshots full width.
+screenshots full width. A link with a transcript (0.3) also has a "Transcript" section after the steps
+(search and Copy work, the times are text and nothing seeks).
+
+**Video removed** (the server took the video away to save space and kept the steps, contracts 10.8):
+the same page, with a notice above the steps, "The video was removed to save space. The steps are
+below." (`v-notice`, `info.svg`). No player, no Download, no time buttons; the meta line is "{date} · {n}
+steps". With no steps: the notice and "There are no steps for this video."
 
 ### 12.3 Password gate (`GET /v/{slug}` when locked and no valid cookie)
 ```

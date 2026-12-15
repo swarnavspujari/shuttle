@@ -251,6 +251,13 @@ function card(item) {
   if (expiresAt) states.push(stateIcon('calendar-expiry', `Stops working ${time.formatDate(Date.parse(expiresAt), Date.now())}`));
   const sendNow = sendInfo(item);
   if (sendNow.state === 'waiting' || sendNow.state === 'failed') states.push(stateIcon('cloud-off', sending.sendProblem(sendNow.code).text));
+  // "Remove videos after" (server 0.3): a text badge, as there is no icon for it.
+  if (item.info?.mediaRemovedAt) {
+    states.push(h('span', { class: 'n-badge lb-badge' }, 'Video removed'));
+  } else if (item.info?.keepMedia) {
+    states.push(h('span', { class: 'n-badge lb-badge' }, 'Kept'));
+  }
+  const canPin = !!item.info && item.info.keepMedia !== undefined && item.info.kind === 'video' && !item.info.mediaRemovedAt;
 
   const link = linkOf(item);
   const copyBtn = link
@@ -273,6 +280,7 @@ function card(item) {
       ...(['send', 'waiting', 'failed'].includes(sendNow.state) ? [{ label: 'Send link', icon: 'send', onSelect: () => void sendLink(item, more) }] : []),
       ...(sendNow.cancellable ? [{ label: 'Cancel sending', icon: 'close', onSelect: () => void cancelSending(item, more) }] : []),
       { label: 'Rename', onSelect: () => rename(item, li), disabled: !v && !item.info },
+      ...(canPin ? [{ label: item.info?.keepMedia ? 'Stop keeping video' : 'Keep video', onSelect: () => void togglePin(item, more) }] : []),
       { label: 'Link settings', icon: 'link', onSelect: () => void openLinkSheet({ video: v, info: item.info, returnFocus: more, onSetup: openSetup, onChange: () => void refreshOne(item) }) },
       { label: 'Copy for AI', icon: 'ai', onSelect: () => void copyForAi(item), disabled: !v },
       { label: 'Save file', icon: 'download', onSelect: () => void saveFile(item), disabled: !v },
@@ -305,6 +313,26 @@ function card(item) {
 /** @param {string} name @param {string} label @returns {HTMLElement} */
 function stateIcon(name, label) {
   return withTooltip(h('span', { class: 'lb-state', tabindex: '0', role: 'img', 'aria-label': label }, icon(name)), label);
+}
+
+/**
+ * "Keep video": the server's "remove videos after" rule leaves a pinned video alone.
+ * @param {Item} item
+ * @param {HTMLElement} returnFocus
+ */
+async function togglePin(item, returnFocus) {
+  const next = !item.info?.keepMedia;
+  try {
+    const api = await net.getApi();
+    if (!api) throw new Error('no server');
+    item.info = await api.updateVideo(item.id, { keepMedia: next });
+  } catch {
+    ui.showToast("Couldn't save. Try again.");
+    return;
+  }
+  announce(next ? 'Video kept' : 'No longer kept');
+  render();
+  /** @type {HTMLElement|null} */ (grid.querySelector(`[data-id="${CSS.escape(item.id)}"] .lb-title`) ?? returnFocus)?.focus();
 }
 
 /** @param {Item} item */

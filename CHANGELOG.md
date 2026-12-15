@@ -6,6 +6,64 @@ All notable changes to Shuttle are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+Record an SOP once and get a guide people can follow and print, and steps an AI agent can check and replay.
+
+### Added
+
+- **Steps with narration.** "Steps only" capture can now record your voice for the transcript only. No
+  video and no sound file are kept. On a scripted one-minute SOP, steps + narration stored 0.13 MB a minute
+  on the server, against 1.20 MB for the same SOP as video (about a tenth). The popup remembers whether you
+  last chose video or steps; video stays the default for new users. Narration needs your server, and the
+  quick "Capture steps only" button never turns the mic on.
+- **Notes, sections and what you said, per step.** On the review page, each step can have a note, and
+  "Add section above" starts a new section. The narration spoken at each step is attached to it
+  automatically. Hidden values are removed from narration, notes and section names the same way as from typed values. All of these show in
+  `pattern.md`, in "Copy for AI" and on the share page. About 100 bytes per step.
+- **Check steps.** The review page can check, in a live tab, that every step's page and element can
+  still be found. It reports "page didn't match", "element missing" or "more than one match" per step. It
+  never clicks, types or fills anything, and it asks only for access to the SOP's own sites.
+- **Export to Playwright and Chrome Recorder.** Save a Pattern as a Playwright test (`.spec.js`) or a
+  Chrome DevTools Recorder file (`.recorder.json`). Hidden values become "ask the user" inputs, never the
+  value.
+- **Remove old videos, keep the steps (optional, off by default).** Options › Server storage: "Remove
+  videos after Never / 30 days / 90 days / 1 year". It removes only the video. The steps, pictures,
+  notes and transcript stay, and the link keeps working as a steps page. It shows what it would free
+  before you turn it on, and a "Keep video" pin in the library exempts a video. On a test set it cut
+  server storage from 7.44 to 0.44 MB per SOP-minute. The daily clean-up does at most 28 videos per run,
+  to stay within the free D1 limits.
+- **The share page is a document.** Sections, notes and "Said:" lines show under each step. A video
+  with sections gets a chapter list and chapters in the player (`/v/{slug}/chapters.vtt`, made on request,
+  nothing stored). "Print or save as PDF" gives a clean, light printout. A link whose video was removed
+  shows its steps and says so.
+
+### Fixed
+
+- A transcript that arrived after the guide was published never reached `pattern.json` and
+  `pattern.md`. It does now. They are also sent again when you change what is hidden (emails, custom
+  words).
+- Stopping while paused, or a crash just as a transcript part was saved, could leave a recording
+  without its transcript.
+- A mic opened for a capture that was cancelled while starting stayed open.
+
+### Measured, not changed
+
+- An extra-high Gemini Neon study, then a benchmark (`node bench/run.mjs`, SSIM against an 8 Mbps
+  reference), tested screen-content hints, variable bitrate and 15/20 fps. None made SOP videos smaller:
+  the encoder already uses about 0.4 Mbps on a still screen, far under its cap. 20 fps saved about 15% CPU
+  but blurred motion more than allowed, and lower WebP quality for step pictures saved 11–17% at a
+  visible cost to sharpness. The settings stay as they were. Numbers are in `bench/REPORT.md` and
+  `docs/roadmap/0.3.0.md`.
+
+### Upgrading
+
+- Extension: install the new zip as before; your recordings, links and settings are kept.
+- Server: run `npm run update` in `server/`. It applies migration `0005_retention.sql` and then deploys.
+  Until you do, the 0.3.0 extension works with your 0.2.0 server but hides the retention rule, and the
+  share page stays as it was. Deploying with plain `wrangler deploy` without the migration is not
+  supported.
+
 ## [0.2.0] - 2026-12-15
 
 Smaller videos, no more empty or lost recordings, a safer setup, and a new icon.

@@ -12,7 +12,9 @@ import {
   parseHealth,
   parseMe,
   parsePartResult,
+  parsePreview,
   parseSegmentList,
+  parseSettings,
   parseUploadInfo,
   parseUploadStart,
   parseVideoInfo,
@@ -39,6 +41,9 @@ import {
  * @typedef {import('./validate.js').Health} Health
  * @typedef {import('./validate.js').Me} Me
  * @typedef {import('./validate.js').UploadInfo} UploadInfo
+ * @typedef {import('../shared/types.js').RetentionDays} RetentionDays
+ * @typedef {import('../shared/types.js').RetentionSettings} RetentionSettings
+ * @typedef {import('../shared/types.js').RetentionPreview} RetentionPreview
  * @typedef {{ password: string|null, expiresAt: string|null, allowDownload: boolean }} LinkSettings
  * @typedef {{ id: string, title: string, kind: 'video'|'steps', media: { mimeType: 'video/mp4'|'video/webm' }|null,
  *   link: { password: import('../lib/password.js').LinkKey|null, expiresAt: string|null, allowDownload: boolean } }} CreateVideoBody
@@ -55,6 +60,11 @@ import {
  * @property {(cursor?: string|null) => Promise<{ videos: VideoInfo[], nextCursor: string|null }>} listVideos
  * @property {(id: string) => Promise<VideoInfo>} getVideo
  * @property {(id: string, patch: VideoPatch) => Promise<VideoInfo>} updateVideo
+ * @property {() => Promise<RetentionSettings|null>} getSettings The "remove videos after" rule; null
+ *   when the server does not have it (a 0.2 server answers 404), so the page hides the setting.
+ * @property {(days: RetentionDays) => Promise<RetentionSettings>} setRemoveMediaAfterDays
+ * @property {(days: 30|90|365) => Promise<RetentionPreview>} previewRemoval What that rule would
+ *   remove now; changes nothing.
  * @property {(id: string) => Promise<VideoInfo>} revoke
  * @property {(id: string) => Promise<VideoInfo>} newLink
  * @property {(id: string) => Promise<void>} deleteVideo A 404 counts as done.
@@ -92,7 +102,7 @@ const FILE_TYPES = Object.freeze({
   'pattern.md': 'text/markdown',
   'ai.md': 'text/markdown',
 });
-const PATCH_KEYS = Object.freeze(['title', 'password', 'expiresAt', 'allowDownload']);
+const PATCH_KEYS = Object.freeze(['title', 'password', 'expiresAt', 'allowDownload', 'keepMedia']);
 
 /**
  * @param {number} ms
@@ -451,6 +461,28 @@ export function createApi({ origin, ownerKey, fetchImpl, timeoutMs = 10_000, now
       }
       const r = await request({ method: 'PATCH', path: video(id), ...json(patch), retry: true });
       return shaped(parseVideo, r.json, r.status);
+    },
+
+    async getSettings() {
+      const r = await request({ method: 'GET', path: '/api/settings', retry: true, accept: [200, 404] });
+      if (r.status === 404) return null;
+      return shaped(parseSettings, r.json, r.status);
+    },
+
+    async setRemoveMediaAfterDays(days) {
+      if (days !== null && days !== 30 && days !== 90 && days !== 365) {
+        throw netError(ERR.E_SERVER_REJECTED, 'Shuttle asked your server for a setting it does not have.');
+      }
+      const r = await request({ method: 'PATCH', path: '/api/settings', ...json({ removeMediaAfterDays: days }), retry: true });
+      return shaped(parseSettings, r.json, r.status);
+    },
+
+    async previewRemoval(days) {
+      if (days !== 30 && days !== 90 && days !== 365) {
+        throw netError(ERR.E_SERVER_REJECTED, 'Shuttle asked your server for a setting it does not have.');
+      }
+      const r = await request({ method: 'GET', path: `/api/settings/preview?days=${days}`, retry: true });
+      return shaped(parsePreview, r.json, r.status);
     },
 
     async revoke(id) {

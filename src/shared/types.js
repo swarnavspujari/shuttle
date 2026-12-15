@@ -216,6 +216,8 @@
  * @property {number} sentPatternVersion
  * @property {boolean} [cutNoticeShown] The review page said once that people who opened the link
  *   before the first trim may have seen the whole video.
+ * @property {boolean} [removedNoticeShown] The review page said once that the server removed the
+ *   video file to save space, so edits stay on this computer (contracts 10.8).
  */
 
 /**
@@ -230,6 +232,9 @@
  * @property {boolean} deleted Deleted in the review page and still inside its undo time; the row
  *   and its picture are removed for good after it (T-15).
  * @property {number} [deletedAt] When it was deleted (epoch ms).
+ * @property {string|null} [note] The author's tip or warning, set in the review page (pattern-format
+ *   1.2). A missing key is the same as null.
+ * @property {string|null} [section] A heading that starts a new section at this step.
  */
 
 /**
@@ -248,6 +253,7 @@
  * @property {string|null} [password]
  * @property {string|null} [expiresAt]
  * @property {boolean} [allowDownload]
+ * @property {boolean} [keepMedia] Pin: the "remove videos after" rule keeps this video (server 0.3+).
  */
 
 /**
@@ -271,9 +277,28 @@
  * @property {string|null} expiresAt
  * @property {boolean} allowDownload
  * @property {boolean} revoked
+ * @property {boolean} [keepMedia] Pinned against the "remove videos after" rule. Absent on a server
+ *   that does not have the rule (0.2): the pin is then not offered.
+ * @property {string|null} [mediaRemovedAt] When the rule removed the video file (the steps stay).
  * @property {number} viewCount
  * @property {string} createdAt
  * @property {string} updatedAt
+ */
+
+/**
+ * @typedef {30|90|365|null} RetentionDays "Remove videos after" in days; null = never (the default).
+ */
+
+/**
+ * @typedef {Object} RetentionSettings The owner's settings on the server (section 10.3, `GET /api/settings`).
+ * @property {RetentionDays} removeMediaAfterDays
+ */
+
+/**
+ * @typedef {Object} RetentionPreview What a rule would remove now (`GET /api/settings/preview`).
+ * @property {RetentionDays} removeMediaAfterDays
+ * @property {number} videos
+ * @property {number} bytes
  */
 
 /**
@@ -282,6 +307,8 @@
  * @property {number} videos
  * @property {number} capBytes
  * @property {number} maxVideoBytes
+ * @property {number} [freeableBytes] Video bytes the "remove videos after" rule would remove now
+ *   (absent on a server that does not have the rule).
  */
 
 /**

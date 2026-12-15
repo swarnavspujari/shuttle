@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Replay fixture</title>
+<style>
+  body { margin: 0; font: 16px system-ui, sans-serif; background: #fff; color: #111; }
+  main { padding: 40px; max-width: 560px; }
+  button { font: inherit; padding: 8px 14px; }
+  label { display: block; margin: 14px 0 4px; }
+  input, textarea { font: inherit; padding: 6px 8px; width: 280px; }
+  form[hidden] { display: none; }
+</style>
+</head>
+<body>
+<!-- The same page after a redesign: the name field is now a text area with another label, id
+     and test id; the create button has another test id; a second "Save bucket" button was added
+     above the form without a test id. -->
+<main>
+  <h1>Buckets</h1>
+  <button type="button" id="create" data-testid="new-bucket">Create bucket</button>
+  <p><button type="button" id="quick-save">Save bucket</button></p>
+  <form id="form" hidden>
+    <label for="bucket-title">Bucket title</label>
+    <textarea id="bucket-title" name="title" data-testid="bucket-title" rows="1"></textarea>
+    <label for="access">Access password</label>
+    <input id="access" name="access" type="password" autocomplete="off">
+    <p><button type="submit" data-testid="save-bucket">Save bucket</button></p>
+  </form>
+  <p id="done"></p>
+</main>
+<script>
+  window.events = [];
+  for (const type of ['click', 'input', 'change', 'submit', 'keydown', 'focusin']) {
+    document.addEventListener(type, (e) => window.events.push(type + ':' + (e.target.id || e.target.localName)), true);
+  }
+  document.getElementById('create').addEventListener('click', () => {
+    document.getElementById('form').hidden = false;
+  });
+</script>
+</body>
+</html>

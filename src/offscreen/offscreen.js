@@ -12,7 +12,7 @@ import * as db from '../store/db.js';
 import * as opfs from '../store/opfs.js';
 import { createJobQueue } from './jobs.js';
 import * as session from './session.js';
-import { cancelSend, catchUp, createHandlers, kick, reportProgress, startSend } from './tasks.js';
+import { cancelSend, catchUp, createHandlers, hideSettingsChanged, kick, reportProgress, startSend } from './tasks.js';
 import { addStep } from './step-store.js';
 
 const env = {
@@ -70,6 +70,9 @@ async function handle(msg) {
       return session.bubbleLayout(/** @type {any} */ (msg));
     case MSG.KICK:
       await kick(queue, msg['videoId']);
+      return {};
+    case MSG.HIDE_CHANGED:
+      await hideSettingsChanged(queue);
       return {};
     case MSG.RETRY:
       await queue.retry(msg['videoId'], msg['job']);

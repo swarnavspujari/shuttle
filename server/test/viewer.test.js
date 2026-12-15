@@ -70,7 +70,7 @@ test('viewer page content: meta line, player, captions track, tabs, steps, Copy 
   assert.ok(text.includes(`<a class="n-btn n-btn-sm" href="/v/${v.slug}/pattern.md"><span class="n-icon n-i-external" aria-hidden="true"></span><span>Open as text</span>`));
   assert.match(text, new RegExp(`<a class="n-btn n-btn-sm" href="/v/${v.slug}/pattern\\.json" download="[^"]+"><span class="n-icon n-i-download" aria-hidden="true"></span><span>Download steps file</span>`));
   assert.equal([...text.matchAll(/data-copy-ai/g)].length, 2, 'Copy for AI in the header and on the Steps tab');
-  assert.match(text, /<footer class="v-foot n-caption n-muted">Shared with Shuttle<\/footer>/);
+  assert.match(text, /<footer class="v-foot n-caption n-muted">Shared with Shuttle<span class="v-print-only v-foot-link"> · [^<]*\/v\/[A-Za-z0-9_-]{22}<\/span><\/footer>/);
   assert.ok(!text.includes('/download'), 'no Download unless allowed');
   assert.match(text, /<meta name="robots" content="noindex, nofollow">/);
   // Page addresses are text, never links (T-06).

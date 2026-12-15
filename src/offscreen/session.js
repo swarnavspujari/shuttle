@@ -22,7 +22,7 @@ import { autoTitle } from '../shared/lib.js';
 import * as db from '../store/db.js';
 import * as opfs from '../store/opfs.js';
 import { containerOf, extensionOf } from '../lib/containers.js';
-import { acquire, createRecorder, pickMimeType } from './media.js';
+import { acquire, acquireNarration, createRecorder, pickMimeType } from './media.js';
 import { createLiveUpload, stopState } from './live-upload.js';
 import { createSegmenter } from './segments.js';
 import { getApi } from './server.js';
@@ -34,6 +34,7 @@ import { getApi } from './server.js';
 /** @typedef {import('../shared/types.js').Command} Command */
 /** @typedef {import('../shared/types.js').VideoRecord} VideoRecord */
 /** @typedef {import('./media.js').Media} Media */
+/** @typedef {import('./media.js').Narration} Narration */
 /** @typedef {import('./media.js').Layout} Layout */
 /** @typedef {import('./live-upload.js').LiveUpload} LiveUpload */
 /** @typedef {import('./segments.js').Segmenter} Segmenter */
@@ -63,6 +64,7 @@ const SILENT_DB = -50;
  * @property {RecOptions} options
  * @property {string|null} streamId
  * @property {Media|null} media
+ * @property {Narration|null} narration Steps-only capture with the microphone on: heard for the transcript, never recorded.
  * @property {MediaRecorder|null} recorder
  * @property {number} take Bumped on every start over: chunks of an older take are dropped.
  * @property {Promise<void>} appending
@@ -76,6 +78,7 @@ const SILENT_DB = -50;
  * @property {Layout} layout
  * @property {number} micPeakDb
  * @property {ReturnType<typeof setInterval>[]} timers
+ * @property {boolean} micLost The narration microphone went away (unplugged) before Stop.
  * @property {boolean} warned
  * @property {boolean} ending
  * @property {boolean} hideEmails Step capture: hide email addresses (from the settings).
@@ -223,6 +226,7 @@ export async function begin(msg) {
     options,
     streamId: msg.streamId,
     media: null,
+    narration: null,
     recorder: null,
     take: 0,
     appending: Promise.resolve(),
@@ -235,6 +239,7 @@ export async function begin(msg) {
     tap: null,
     layout: { corner: 'bottom-left', size: 'M', hidden: false },
     micPeakDb: -Infinity,
+    micLost: false,
     timers: [],
     warned: false,
     ending: false,
@@ -248,7 +253,7 @@ export async function begin(msg) {
 
   if (options.kind === 'video') {
     try {
-      l.media = await acquire({
+      const media = await acquire({
         options,
         streamId: msg.streamId,
         tabSize: msg.tabSize ?? null,
@@ -259,6 +264,12 @@ export async function begin(msg) {
           void publish();
         },
       });
+      // Cancelled or discarded while the streams opened: nothing is kept, so close them again.
+      if (live !== l) {
+        media.release();
+        return {};
+      }
+      l.media = media;
     } catch (error) {
       live = null;
       onIdleChange();
@@ -276,10 +287,34 @@ export async function begin(msg) {
     await opfs.createOriginal(l.rec.videoId, extensionOf(l.mimeType));
   }
 
+  if (options.kind === 'steps' && options.mic) {
+    // Narration is for the transcript, which needs a server: without one the mic stays closed.
+    if (await getApi().catch(() => null)) {
+      const narration = await acquireNarration(options.micDeviceId);
+      // Cancelled or discarded while the mic opened: close it again, keep nothing.
+      if (live !== l) {
+        narration?.release();
+        return {};
+      }
+      l.narration = narration;
+      narration?.onEnded(() => {
+        if (live === l && l.narration === narration) void endNarration(l);
+      });
+    }
+    if (live !== l) return {};
+    l.rec.micOn = l.narration !== null;
+  }
+
   const existing = await db.listVideos().then((list) => list.map((v) => v.title), () => []);
   await db.putVideo(newVideoRecord(l, now, { pageTitle: msg.pageTitle ?? null, existing }));
   l.remote = startRemote(l);
   await setupSegments(l);
+  if (l.narration && !l.segmenter) {
+    // The transcript tap could not be set up: no segments, so no reason to keep listening.
+    l.narration.release();
+    l.narration = null;
+    l.rec.micOn = false;
+  }
 
   if (options.kind === 'video' && options.countdown) {
     l.rec.state = 'countdown';
@@ -416,11 +451,11 @@ function startUpload(l, api, uploadId, partSize) {
  * @param {Live} l
  */
 async function setupSegments(l) {
-  const media = l.media;
-  if (!media?.audioContext || !media.mixBus) return;
+  const ctx = l.media ? l.media.audioContext : (l.narration?.audioContext ?? null);
+  const mixBus = l.media ? l.media.mixBus : (l.narration?.mixBus ?? null);
+  if (!ctx || !mixBus) return;
   const api = await getApi().catch(() => null);
   if (!api) return;
-  const ctx = media.audioContext;
   try {
     await ctx.audioWorklet.addModule(new URL('./pcm-tap.worklet.js', import.meta.url));
   } catch {
@@ -445,11 +480,33 @@ async function setupSegments(l) {
   tap.port.onmessage = (event) => {
     if (event.data instanceof Float32Array && live === l) segmenter.push(event.data);
   };
-  media.mixBus.connect(tap);
+  mixBus.connect(tap);
   // The tap writes silence; connecting it keeps the graph pulling it.
   tap.connect(ctx.destination);
   l.segmenter = segmenter;
   l.tap = tap;
+}
+
+/**
+ * The narration mic ended (unplugged): what was heard is kept as segments, the capture goes on
+ * without narration, and the review page says so (`mic-lost`).
+ * @param {Live} l
+ */
+async function endNarration(l) {
+  const narration = l.narration;
+  if (!narration) return;
+  l.micLost = true;
+  setTap(l, false);
+  if (l.segmenter) {
+    await flushTap(l);
+    await l.segmenter.close();
+  }
+  if (live !== l || l.narration !== narration) return;
+  l.narration = null;
+  l.tap = null;
+  narration.release();
+  l.rec.micOn = false;
+  void publish();
 }
 
 /** @param {Live} l @param {boolean} on */
@@ -516,6 +573,9 @@ async function startTake(l) {
     setTap(l, true);
     // The first frame at once, so the picture starts with the sound.
     await l.media.compositor.kick();
+  } else {
+    // Steps only: no file, just the transcript of the narration.
+    setTap(l, true);
   }
   if (l.rec.startedAt === 0) l.rec.startedAt = now;
   l.rec.clockAt = now;
@@ -554,8 +614,9 @@ function tick(l) {
     l.rec.warning = 'last-5-min';
     void publish();
   }
-  if (l.media && l.rec.micOn && !l.rec.micMuted) {
-    l.micPeakDb = Math.max(l.micPeakDb, l.media.micLevelDb());
+  const audio = l.media ?? l.narration;
+  if (audio && l.rec.micOn && !l.rec.micMuted) {
+    l.micPeakDb = Math.max(l.micPeakDb, audio.micLevelDb());
   }
 }
 
@@ -631,6 +692,7 @@ async function stop(l, reason) {
     await l.segmenter.idle();
   }
   l.media?.release();
+  l.narration?.release();
   const videoId = l.rec.videoId;
   await opfs.closeWriter(videoId).catch(() => undefined);
   const size = l.media?.size() ?? { width: 0, height: 0 };
@@ -646,7 +708,7 @@ async function stop(l, reason) {
     bytes: l.size,
     width: size.width || rec.width,
     height: size.height || rec.height,
-    warnings: silent ? [...new Set([...rec.warnings, 'mic-silent'])] : rec.warnings,
+    warnings: [...new Set([...rec.warnings, ...(silent ? ['mic-silent'] : []), ...(l.micLost ? ['mic-lost'] : [])])],
   }));
 
   await l.remote;
@@ -659,7 +721,15 @@ async function stop(l, reason) {
   } else if (l.api && l.rec.kind === 'video') {
     // The server could not be reached at start: create it and send the file later.
     await jobs?.queue(videoId, 'create-remote');
+  } else if (l.rec.kind === 'steps' && l.api && !l.rec.link && (l.segmenter?.count ?? 0) > 0) {
+    // Narrated steps recorded while the server could not be reached: send them, and the
+    // transcript parts, when it can be.
+    await jobs?.queue(videoId, 'create-remote');
   }
+  // The last transcript part can finish before the state above says "ready" (stopped while
+  // paused: the part closed at the pause): its job then does not queue the transcript. It waits
+  // for any part still open.
+  if (!empty && l.rec.link && (l.segmenter?.count ?? 0) > 0) await jobs?.queue(videoId, 'stitch');
   if (l.rec.kind === 'video' && !empty) await jobs?.queue(videoId, 'tidy');
 
   l.rec.state = 'stopped';
@@ -682,6 +752,7 @@ async function discard(l) {
   l.segmenter?.reset();
   await l.segmenter?.idle();
   l.media?.release();
+  l.narration?.release();
   const videoId = l.rec.videoId;
   await l.remote;
   const api = l.api;
@@ -722,6 +793,7 @@ async function restart(l) {
       await db.deleteJob(`${videoId}:transcribe:${n}`);
     }
     await db.deleteSegments(videoId);
+    await db.updateVideo(videoId, (rec) => ({ ...rec, transcript: { wanted: false, done: 0, total: 0, state: 'none' } }));
   }
   await l.remote;
   if (l.upload && l.api) {
@@ -739,7 +811,7 @@ async function restart(l) {
       l.rec.server = stopState(error) ?? 'offline';
     }
   }
-  await opfs.truncateOriginal(videoId);
+  if (l.rec.kind === 'video') await opfs.truncateOriginal(videoId);
   l.size = 0;
   l.rec.activeMs = 0;
   l.rec.startedAt = 0;
@@ -782,6 +854,7 @@ export async function countdownCancel(sessionId) {
 export async function command(sessionId, command, reason) {
   const l = requireSession(sessionId);
   const media = l.media;
+  const audio = l.media ?? l.narration;
   switch (command) {
     case 'pause':
       if (l.rec.state === 'recording') {
@@ -818,7 +891,7 @@ export async function command(sessionId, command, reason) {
     case 'mute':
     case 'unmute':
       l.rec.micMuted = command === 'mute';
-      media?.setMicMuted(l.rec.micMuted);
+      audio?.setMicMuted(l.rec.micMuted);
       await publish();
       break;
     case 'camera-hide':
@@ -869,13 +942,25 @@ export async function recover(closedVideoId = null) {
     // Nothing reached the disk before it ended: nothing to keep (the tidy pass also marks a file
     // it cannot read `failed`).
     const empty = rec.kind === 'video' && (!file || file.size === 0);
+    const parts = await db.getSegments(rec.id);
     await db.updateVideo(rec.id, (r) => ({
       ...r,
       state: empty ? 'failed' : closed ? 'ready' : 'recovered',
       stopReason: closed ? 'stopped' : r.stopReason,
       bytes: file?.size ?? r.bytes,
+      // Narrated steps: the clock stops at the end of the last part that reached the disk.
+      durationMs: rec.kind === 'steps' ? Math.max(r.durationMs, ...parts.map((p) => p.startMs + p.durationMs)) : r.durationMs,
     }));
     recovered.push(rec.id);
+    // A part that was stored but whose `transcribe` was not queued yet (the document died between
+    // the two) would never be transcribed: queue every part that is not done (safe to repeat).
+    if (!empty) for (const part of parts) if (part.state !== 'done') await jobs?.queue(rec.id, 'transcribe', part.n);
+    if (rec.kind === 'steps' && parts.length > 0) {
+      // The parts closed before the crash are sent; once they are all done the transcript is put
+      // together.
+      if (rec.remote) await jobs?.queue(rec.id, 'stitch');
+      else await jobs?.queue(rec.id, 'create-remote');
+    }
     if (rec.kind !== 'video' || empty || !file) continue;
     if (rec.remote?.liveUploadId) await jobs?.queue(rec.id, 'finish-live');
     else await jobs?.queue(rec.id, 'create-remote');
@@ -892,5 +977,6 @@ export function dropForCrash() {
   if (!live) return;
   clearTimers(live);
   live.media?.release();
+  live.narration?.release();
   live = null;
 }

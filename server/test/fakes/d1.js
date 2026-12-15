@@ -20,10 +20,11 @@ function toSql(v) {
 const plain = (row) => (row ? { ...row } : null);
 
 export class FakeD1 {
-  constructor() {
+  /** @param {{ upTo?: string }} [o] `upTo`: the last migration file to run, for example `0004_media_final.sql` (an unmigrated database). */
+  constructor(o = {}) {
     this.db = new DatabaseSync(':memory:');
     this.db.exec('PRAGMA foreign_keys = ON;');
-    for (const f of readdirSync(MIGRATIONS).filter((n) => n.endsWith('.sql')).sort()) {
+    for (const f of readdirSync(MIGRATIONS).filter((n) => n.endsWith('.sql') && (!o.upTo || n <= o.upTo)).sort()) {
       this.db.exec(readFileSync(MIGRATIONS + f, 'utf8'));
     }
     /** Number of statements executed (reads and writes). */

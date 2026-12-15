@@ -9,7 +9,9 @@
  */
 
 import { extensionOf, finalContainer } from '../lib/containers.js';
+import { toPlaywright, toRecorderJson } from '../lib/replay-export.js';
 import { serverLinkOrNull } from '../lib/urls.js';
+import { loadSettings } from '../shared/settings.js';
 import { aiText, db, edits, names, opfs, patternMd, patterns, transcripts, ui } from './deps.js';
 
 /** @typedef {import('../shared/types.js').VideoRecord} VideoRecord */
@@ -103,13 +105,34 @@ export async function saveVideoFile(video) {
   }, 'Saved to Downloads/Shuttle');
 }
 
+/** The user's "hide" settings, for the narration that goes into the steps (set by `loadRedaction`). */
+let redaction = { hideEmails: true, words: /** @type {string[]} */ ([]) };
+
+/** @returns {{ hideEmails: boolean, words: string[] }} The settings `loadRedaction` last read. */
+export const redactionSettings = () => redaction;
+
+/**
+ * Reads the settings that hide spoken private values (emails and the user's words) before a
+ * Pattern with narration is built. Keeps the strictest values when they cannot be read.
+ * @returns {Promise<void>}
+ */
+export async function loadRedaction() {
+  try {
+    const settings = await loadSettings();
+    redaction = { hideEmails: settings.hideEmails, words: settings.hideWords };
+  } catch {
+    // The defaults hide emails and no words.
+  }
+}
+
 /**
  * Builds the Pattern of a video from its stored steps.
  * @param {VideoRecord} video
  * @param {StepRecord[]} steps Ordered, without deleted ones.
+ * @param {Transcript|null} [transcript] In edited time; its words become each step's `said`.
  * @returns {import('../lib/pattern.js').Pattern}
  */
-export function buildPatternFor(video, steps) {
+export function buildPatternFor(video, steps, transcript = null) {
   const durationMs = video.kind === 'video' ? edits.editedDuration(video.edits, video.durationMs) : null;
   return patterns.buildPattern({
     video,
@@ -121,6 +144,8 @@ export function buildPatternFor(video, steps) {
     browser: browserName(),
     link: video.remote && !video.remote.revoked ? serverLinkOrNull(video.remote.link, video.remote.origin) : null,
     durationMs: durationMs ?? 0,
+    transcript,
+    redaction,
   });
 }
 
@@ -134,14 +159,28 @@ function browserName() {
 }
 
 /**
+ * The transcript of a video in edited time, from what is stored.
+ * @param {VideoRecord} video
+ * @returns {Promise<Transcript|null>}
+ */
+async function storedTranscript(video) {
+  const segs = (await db.getSegments(video.id)).map((s) => s.result).filter((r) => r !== null);
+  const d = video.durationMs;
+  const raw = segs.length > 0 ? transcripts.stitchSegments(/** @type {any} */ (segs), d) : null;
+  return raw ? transcripts.mapTranscript(raw, edits.normalizeEdits(video.edits, d), d) : null;
+}
+
+/**
  * Saves Downloads/Shuttle/{title}/pattern.md, pattern.json and steps/step-NN.webp.
  * @param {VideoRecord} video
+ * @param {Transcript|null} [transcript] In edited time; when left out, the stored transcript.
  */
-export async function savePatternFolder(video) {
+export async function savePatternFolder(video, transcript) {
   const dir = `${FOLDER}/${safeTitle(video)}`;
   await withToasts(async () => {
     const steps = await db.getSteps(video.id);
-    const pattern = buildPatternFor(video, steps);
+    await loadRedaction();
+    const pattern = buildPatternFor(video, steps, transcript === undefined ? await storedTranscript(video) : transcript);
     // Named by position in the Pattern (trimmed-out steps and caused navigations are not in it).
     const listed = patterns.patternSteps(video, steps);
     const results = [
@@ -187,7 +226,7 @@ export async function saveCaptions(video, transcript) {
  * @returns {string}
  */
 export function textForAi(video, steps, transcript) {
-  const pattern = steps.length > 0 ? buildPatternFor(video, steps) : null;
+  const pattern = steps.length > 0 ? buildPatternFor(video, steps, transcript) : null;
   const link = video.remote && !video.remote.revoked ? serverLinkOrNull(video.remote.link, video.remote.origin) : null;
   return aiText.renderAiText(pattern, {
     title: video.title,
@@ -210,10 +249,8 @@ export function textForAi(video, steps, transcript) {
  */
 export async function storedTextForAi(video) {
   const steps = await db.getSteps(video.id);
-  const segs = (await db.getSegments(video.id)).map((s) => s.result).filter((r) => r !== null);
-  const d = video.durationMs;
-  const raw = segs.length > 0 ? transcripts.stitchSegments(/** @type {any} */ (segs), d) : null;
-  const transcript = raw ? transcripts.mapTranscript(raw, edits.normalizeEdits(video.edits, d), d) : null;
+  const transcript = await storedTranscript(video);
+  await loadRedaction();
   return {
     text: textForAi(video, steps, transcript),
     stepCount: aiStepCount(video, steps),
@@ -243,4 +280,46 @@ export function copiedForAiText(stepCount, hasWords) {
   const steps = `${stepCount} ${stepCount === 1 ? 'step' : 'steps'}`;
   const what = stepCount > 0 && hasWords ? `${steps} and the transcript` : stepCount > 0 ? steps : 'the transcript';
   return `Copied for AI: ${what}. Paste it into your AI.`;
+}
+
+/**
+ * The Pattern of a video as it is now (its stored steps), or null when it has none.
+ * @param {VideoRecord} video
+ * @returns {Promise<import('../lib/pattern.js').Pattern|null>}
+ */
+export async function currentPattern(video) {
+  const steps = await db.getSteps(video.id);
+  const pattern = steps.length > 0 ? buildPatternFor(video, steps) : null;
+  return pattern && pattern.steps.length > 0 ? pattern : null;
+}
+
+/**
+ * Saves the steps as a Playwright test: Downloads/Shuttle/{title}.spec.js (pattern-format 6.1).
+ * @param {VideoRecord} video
+ */
+export async function savePlaywrightSpec(video) {
+  await withToasts(async () => {
+    const pattern = await currentPattern(video);
+    if (!pattern) return false;
+    return download(
+      new Blob([toPlaywright(pattern)], { type: 'text/javascript' }),
+      `${FOLDER}/${safeTitle(video)}.spec.js`,
+    );
+  }, 'Saved to Downloads/Shuttle');
+}
+
+/**
+ * Saves the steps as a Chrome DevTools Recorder file: Downloads/Shuttle/{title}.recorder.json
+ * (pattern-format 6.2).
+ * @param {VideoRecord} video
+ */
+export async function saveRecorderJson(video) {
+  await withToasts(async () => {
+    const pattern = await currentPattern(video);
+    if (!pattern) return false;
+    return download(
+      new Blob([toRecorderJson(pattern)], { type: 'application/json' }),
+      `${FOLDER}/${safeTitle(video)}.recorder.json`,
+    );
+  }, 'Saved to Downloads/Shuttle');
 }

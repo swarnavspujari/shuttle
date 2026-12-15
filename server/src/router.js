@@ -5,6 +5,7 @@
  * validated here; handlers check them by regex before any lookup.
  */
 import * as videos from './handlers/api-videos.js';
+import * as settings from './handlers/api-settings.js';
 import * as files from './handlers/api-files.js';
 import * as uploads from './handlers/api-uploads.js';
 import * as segments from './handlers/api-segments.js';
@@ -21,6 +22,9 @@ import * as assets from './handlers/assets.js';
 export const ROUTES = [
   { method: 'GET', pattern: '/api/health', handler: videos.health, name: 'health' },
   { method: 'GET', pattern: '/api/me', handler: videos.me, name: 'me' },
+  { method: 'GET', pattern: '/api/settings', handler: settings.get, name: 'settings-get' },
+  { method: 'PATCH', pattern: '/api/settings', handler: settings.patch, name: 'settings-patch' },
+  { method: 'GET', pattern: '/api/settings/preview', handler: settings.preview, name: 'settings-preview' },
   { method: 'POST', pattern: '/api/videos', handler: videos.create, name: 'video-create' },
   { method: 'GET', pattern: '/api/videos', handler: videos.list, name: 'video-list' },
   { method: 'GET', pattern: '/api/videos/:id', handler: videos.get, name: 'video-get' },
@@ -43,6 +47,7 @@ export const ROUTES = [
   { method: 'GET', pattern: '/v/:slug/media', handler: media.media, name: 'media' },
   { method: 'GET', pattern: '/v/:slug/download', handler: media.download, name: 'download' },
   { method: 'POST', pattern: '/v/:slug/view', handler: views.view, name: 'view' },
+  { method: 'GET', pattern: '/v/:slug/chapters.vtt', handler: vfiles.chapters, name: 'chapters' },
   { method: 'GET', pattern: '/v/:slug/*name', handler: vfiles.file, name: 'viewer-file' },
   { method: 'GET', pattern: '/assets/:version/*file', handler: assets.asset, name: 'asset' },
   { method: 'GET', pattern: '/robots.txt', handler: assets.robots, name: 'robots' },

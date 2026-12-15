@@ -15,14 +15,16 @@
 
 /**
  * @typedef {Object} ServedCopyApi The server calls this needs (src/net client).
- * @property {(id: string) => Promise<{ status: string }>} getVideo
+ * @property {(id: string) => Promise<{ status: string, mediaRemovedAt?: string|null }>} getVideo
  * @property {(id: string, o: { mimeType: 'video/mp4'|'video/webm', hidePrevious: boolean }) => Promise<{ uploadId: string }>} startUpload
  * @property {(id: string, uploadId: string) => Promise<void>} abortUpload
  */
 
 /**
- * @typedef {'hidden'|'notice'|'shown'|'none'} ServedCopyResult `notice`: hidden now, and the
- *   page says once (per video) that people who opened the link before may have seen it all.
+ * @typedef {'hidden'|'notice'|'removed'|'shown'|'none'} ServedCopyResult `notice`: hidden now, and
+ *   the page says once (per video) that people who opened the link before may have seen it all.
+ *   `removed`: the server removed the video file (retention rule, contracts 10.8): nothing is
+ *   hidden or sent, and the page says once (per video) that the edits stay on this computer.
  */
 
 /**
@@ -38,6 +40,8 @@
  */
 export function createServedCopy(o) {
   const { videoId } = o;
+  // Learned from the server: a removed video stays removed, so later edits ask nothing more of it.
+  let removed = false;
 
   /** @param {(hide: NonNullable<VideoRecord['remote']>['hide']) => NonNullable<VideoRecord['remote']>['hide']} fn */
   const setHide = (fn) =>
@@ -51,13 +55,22 @@ export function createServedCopy(o) {
     const hide = remote.hide ?? null;
 
     if (o.hasChanges(e)) {
-      if (hide) return 'none';
+      if (hide || removed) return 'none';
       // Written before any request: from now on the offscreen document sends no file made before
       // this edit, and opens the hiding upload itself if this page cannot.
       const minVersion = rec.editsVersion + 1;
       await setHide(() => ({ uploadId: null, minVersion }));
       const api = await o.getApi();
       const info = api ? await api.getVideo(videoId).catch(() => null) : null;
+      if (info?.mediaRemovedAt) {
+        // The rule deleted the file: a hiding upload would put a file back that the next run of the
+        // rule deletes again. Nothing is hidden, and `send-final` sends nothing.
+        removed = true;
+        await setHide(() => null);
+        if (rec.removedNoticeShown) return 'none';
+        await o.db.updateVideo(videoId, (r) => ({ ...r, removedNoticeShown: true }));
+        return 'removed';
+      }
       // `processing`: an upload that hides the copy is already open; `recording`: no copy yet.
       if (api && info?.status === 'ready') {
         // Never completed: the final file replaces it, so it has the final file's container

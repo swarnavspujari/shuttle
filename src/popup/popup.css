@@ -95,6 +95,31 @@ html {
   width: 100%;
 }
 
+/* Kind picker (Video, Steps only), in the bar */
+.pop-kind > button {
+  padding: 0 10px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.pop-kind-slot:empty {
+  display: none;
+}
+
+/* One-time hint, a short line under the bar */
+.pop-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.pop-hint > span:not(.n-icon) {
+  flex: 1;
+}
+
 .pop-source > button {
   flex: 1 1 auto;
   gap: 4px;
@@ -103,7 +128,8 @@ html {
   white-space: nowrap;
 }
 
-.pop-source > button[aria-disabled='true'] {
+.pop-source > button[aria-disabled='true'],
+.pop-kind > button[aria-disabled='true'] {
   opacity: 0.45;
   cursor: not-allowed;
 }

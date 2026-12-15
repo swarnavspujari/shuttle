@@ -1,7 +1,7 @@
 // @ts-check
 /** Owner endpoints for videos (contracts 10.3). The API guard already checked the owner key. */
 import { ApiError, json, readJson, nextUtcMidnight, utcDay, iso } from '../http.js';
-import { caps, getVideo, refreshStatus, storageTotals, videoInfo } from '../db.js';
+import { caps, freeableMedia, getSettings, getVideo, refreshStatus, storageTotals, videoInfo } from '../db.js';
 import { base64url, fromBase64url, utf8 } from '../crypto.js';
 import { newSlug } from '../ids.js';
 import { makeVerifier, pepperBytes } from '../password.js';
@@ -55,7 +55,7 @@ function aiDailySeconds(env) {
 
 /** GET /api/health (no auth). @param {RouteContext} rc */
 export async function health(rc) {
-  return json({ name: 'shuttle', version: rc.env.APP_VERSION || '0.2.0', apiVersion: 1 });
+  return json({ name: 'shuttle', version: rc.env.APP_VERSION || '0.3.0', apiVersion: 1 });
 }
 
 /** GET /api/me. @param {RouteContext} rc */
@@ -64,9 +64,19 @@ export async function me(rc) {
   const totals = await storageTotals(env.DB);
   const ai = await env.DB.prepare('SELECT seconds FROM ai_usage WHERE day = ?').bind(utcDay(now)).first();
   const c = caps(env);
+  // Null while migration 0005 is not applied: the rule is unavailable, and so is `freeableBytes`.
+  const settings = await getSettings(env.DB);
+  // Media bytes the current "remove videos after" rule would remove now (0 when the rule is off).
+  const freeable = settings ? await freeableMedia(env.DB, settings.removeMediaAfterDays, now) : null;
   return json({
     apiVersion: 1,
-    usage: { bytes: totals.bytes, videos: totals.videos, capBytes: c.total, maxVideoBytes: c.video },
+    usage: {
+      bytes: totals.bytes,
+      videos: totals.videos,
+      capBytes: c.total,
+      maxVideoBytes: c.video,
+      ...(freeable ? { freeableBytes: freeable.bytes } : {}),
+    },
     ai: {
       secondsToday: ai ? ai.seconds : 0,
       dailySeconds: aiDailySeconds(env),
@@ -188,8 +198,10 @@ export async function patch(rc) {
   const { env, now, url } = rc;
   const v = await requireVideo(rc);
   const body = await readJson(rc.request);
-  onlyKeys(body, ['title', 'password', 'expiresAt', 'allowDownload'], 'the change');
-  if (Object.keys(body).length === 0) throw new BadRequest('Send at least one of title, password, expiresAt, allowDownload.');
+  onlyKeys(body, ['title', 'password', 'expiresAt', 'allowDownload', 'keepMedia'], 'the change');
+  if (Object.keys(body).length === 0) {
+    throw new BadRequest('Send at least one of title, password, expiresAt, allowDownload, keepMedia.');
+  }
   /** @type {string[]} */
   const sets = [];
   /** @type {unknown[]} */
@@ -210,6 +222,12 @@ export async function patch(rc) {
   if (body.allowDownload !== undefined) {
     sets.push('allow_download = ?');
     values.push(validBool(body.allowDownload, 'allowDownload') ? 1 : 0);
+  }
+  if (body.keepMedia !== undefined) {
+    // Migration 0005 is not applied (the row has no such column): the pin does not exist yet.
+    if (v.keep_media === undefined) throw new BadRequest('This server cannot keep videos yet. Update your server.');
+    sets.push('keep_media = ?');
+    values.push(validBool(body.keepMedia, 'keepMedia') ? 1 : 0);
   }
   sets.push('updated_at = ?');
   values.push(now, v.id);

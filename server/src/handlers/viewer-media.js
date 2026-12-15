@@ -10,7 +10,8 @@ export async function media(rc) {
   const g = await gate(rc, false);
   if (!g.ok) return g.response;
   const v = g.video;
-  if (!v.media_key || v.media_bytes <= 0) return new Response(null, { status: 404 });
+  // Removed by the retention rule (contracts 10.8): the Pattern, pictures and transcript stay, the video does not.
+  if (v.media_removed_at || !v.media_key || v.media_bytes <= 0) return new Response(null, { status: 404 });
   const size = v.media_bytes;
   const range = parseRange(rc.request.headers.get('Range'), size);
   if (range.kind === 'unsatisfiable') {
@@ -75,7 +76,7 @@ export async function download(rc) {
   const g = await gate(rc, false);
   if (!g.ok) return g.response;
   const v = g.video;
-  if (v.allow_download !== 1 || !v.media_key) return new Response(null, { status: 404 });
+  if (v.allow_download !== 1 || v.media_removed_at || !v.media_key) return new Response(null, { status: 404 });
   const obj = await rc.env.BUCKET.get(v.media_key);
   if (!obj) return new Response(null, { status: 404 });
   const ext = v.media_type === 'video/webm' ? 'webm' : 'mp4';

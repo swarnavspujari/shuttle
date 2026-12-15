@@ -94,8 +94,8 @@ A path that ends in `/` below is a folder, and any other path is one file.
   (`showDirectoryPicker`, `showSaveFilePicker`, `showOpenFilePicker`): saving uses
   `chrome.downloads`. No `setAccessLevel` and no `chrome.storage.sync`: the session storage stays
   readable by extension pages only, and nothing is synced to an account.
-- **Permissions.** `chrome.permissions.request` only in `src/popup/`, `src/options/` and
-  `src/setup/`. `chrome.permissions.remove` only in `src/options/` and
+- **Permissions.** `chrome.permissions.request` only in `src/popup/`, `src/options/`, `src/setup/`
+  and `src/review/check-panel.js`. `chrome.permissions.remove` only in `src/options/` and
   `src/net/server-config.js`. Both need a click on an extension page.
 - **Capture.** `tabs.captureVisibleTab` only in `src/sw/` and `src/popup/`. `chrome.tabCapture`
   only in `src/sw/`. `chrome.desktopCapture` only in `src/recorder/`. `MediaStreamTrackProcessor`,

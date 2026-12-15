@@ -1,6 +1,6 @@
 # Privacy
 
-> **Status:** matches the manifest and the data flows of version 0.2.0 (`docs/contracts.md`). Keep
+> **Status:** matches the manifest and the data flows of version 0.3.0 (`docs/contracts.md`). Keep
 > it in step with them: a change to a permission, a network call or a stored item changes this page
 > in the same commit.
 
@@ -59,6 +59,16 @@ A link password is never sent as you typed it. The extension turns it into a one
 account. Cloudflare is therefore the host that processes the audio, under the terms of your
 Cloudflare account. The server does not store the audio; it keeps the text. Words that you speak
 are not hidden from the transcript, so say nothing in a recording that you do not want in it.
+The transcript, the captions and the transcript lines in the "Copy for AI" text are the raw speech.
+The words of the Pattern's steps (what was said around each step) and the notes and headings you
+add are checked the way typed values are: card numbers, codes, email addresses (if you chose to hide
+them) and your own words are replaced by `[hidden]` before they go into the Pattern.
+
+**Removing old videos.** This is off unless you turn it on (**Remove videos after** under **Server
+storage**, in settings). When it is on, your server deletes the video file of videos older than 1
+month, 3 months or 1 year, as you chose, once a day. The steps, step pictures and transcript stay,
+and so does the link. You can keep a video by pinning it in the library. Shuttle asks before it
+turns the rule on, because a removed video can't be brought back. It sends nothing to anyone else.
 
 **Trims.** When you trim or cut a video that is already on your server, the link stops showing the
 video ("almost ready") until the trimmed file is in place. Then the server deletes the old file,
@@ -129,7 +139,7 @@ limits the extension to your one server.
 | Permission | What Shuttle uses it for |
 |---|---|
 | `activeTab` | Work on the tab you are on, after you click the Shuttle button or press its shortcut. |
-| `scripting` | Put the recording controls and the camera bubble into the tab you record, and watch your clicks while you capture steps. Only during a recording. |
+| `scripting` | Put the recording controls and the camera bubble into the tab you record, and watch your clicks while you capture steps (only during a recording). Also, when you press **Check steps** on the review page, look at the tab you pick for the elements the steps name. That script only reads the page and never clicks, types or changes it; the one thing it adds is a frame around what it found, for two and a half seconds. |
 | `storage` | Keep your settings and the address of your server. |
 | `offscreen` | Run the recorder in a hidden page of the extension, so it keeps recording when the popup is closed. |
 | `tabCapture` | Record the tab that you chose. |
@@ -141,7 +151,11 @@ limits the extension to your one server.
 or step capture on, for permission to keep the camera bubble, the controls and step capture on
 every page you visit during the recording. You can say no and recording still works, but on other
 sites they are missing until you open the Shuttle popup there. You can take it back in Options
-(**Keep camera and controls on every page**).
+(**Keep camera and controls on every page**): turning it off also removes the access to single sites
+that **Check steps** was given, and keeps only the address of your server. **Check steps** asks for
+access when you press it, from a click, for the sites in that Pattern only. It reads those pages only while you check. What
+it finds, including the addresses of frames it looks through, is shown in the panel and is not saved
+or sent anywhere.
 
 **Access to your server.** When you click **Connect** on **Set up your server**, Chrome asks you to
 let Shuttle reach the address of your server. Shuttle does not ask for access to any other site.

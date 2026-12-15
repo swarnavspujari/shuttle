@@ -303,8 +303,8 @@ test('18.11 runtime.onMessage only in src/sw/, src/offscreen/, host.js and steps
 
 test('18.12 permissions.request and permissions.remove only where a click exists', () => {
   assertOnlyIn('await chrome.permissions.request({ origins: [o] });', {
-    ok: ['src/popup/popup.js', 'src/options/options.js', 'src/setup/setup.js'],
-    bad: ['src/sw/a.js', 'src/net/server-config.js', 'src/review/a.js', 'src/welcome/a.js', 'src/recorder/a.js'],
+    ok: ['src/popup/popup.js', 'src/options/options.js', 'src/setup/setup.js', 'src/review/check-panel.js'],
+    bad: ['src/sw/a.js', 'src/net/server-config.js', 'src/review/a.js', 'src/review/files.js', 'src/welcome/a.js', 'src/recorder/a.js'],
   });
   assertOnlyIn('await chrome.permissions.remove({ origins: [o] });', {
     ok: ['src/options/options.js', 'src/net/server-config.js'],

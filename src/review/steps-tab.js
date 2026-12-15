@@ -1,12 +1,13 @@
 // @ts-check
 /**
  * The Steps tab, the Pattern editor (screens.md 6.5, S-14): step cards, expand one, edit the
- * instruction, reorder (drag, Alt+arrows, menu), delete with an 8 s undo, hide more of a
- * screenshot, Copy for AI and Save Pattern.
+ * instruction, add a note and a section heading (pattern-format 1.2), reorder (drag,
+ * Alt+arrows, menu), delete with an 8 s undo, hide more of a screenshot, Copy for AI and Save Pattern.
  */
 
-import { db, edits, instructions, opfs, time, ui } from './deps.js';
-import { aiStepCount, copiedForAiText, savePatternFolder, textForAi } from './files.js';
+import { stripControl } from '../lib/text.js';
+import { db, edits, instructions, opfs, time, transcripts, ui } from './deps.js';
+import { aiStepCount, copiedForAiText, loadRedaction, redactionSettings, savePatternFolder, textForAi } from './files.js';
 import { blurAreas, openHideDialog } from './hide-dialog.js';
 import { openLightbox } from './lightbox.js';
 import { hostOf, moveItem, shortUrl } from './pure.js';
@@ -18,6 +19,10 @@ import { button, emptyState, iconButton, withTooltip } from './widgets.js';
 
 const { h, icon, announce } = ui;
 const UNDO_MS = 8000;
+const MAX_NOTE = 500;
+const MAX_SECTION = 80;
+/** The counter under a note shows from this many characters on. */
+const NOTE_COUNTER_FROM = 450;
 
 /**
  * @typedef {Object} StepsTabOptions
@@ -29,6 +34,9 @@ const UNDO_MS = 8000;
  * @property {(n: number) => void} onCount
  */
 
+/** How long a typed note or heading waits for more typing before it is saved. */
+const AUTOSAVE_MS = 800;
+
 /** @param {StepsTabOptions} o */
 export function createStepsTab(o) {
   const videoId = o.video().id;
@@ -38,12 +46,47 @@ export function createStepsTab(o) {
   let expandedId = null;
   /** @type {Map<string, string>} */
   const shots = new Map();
-  /** @type {{ step: StepRecord, index: number, timer: number } | null} */
+  /** @type {{ step: StepRecord, index: number, timer: number, carriedTo: string|null } | null} */
   let lastDeleted = null;
+  /** Steps whose "Add section above" was pressed and whose heading is still empty. */
+  /** @type {Set<string>} */
+  const sectionDrafts = new Set();
+
+  // A note or heading that is typed saves after a pause too, and when the page goes away, so
+  // closing the tab before leaving the field loses nothing. (Blur saves at once, as before.)
+  /** @type {Set<() => void>} */
+  const typing = new Set();
+  const flushTyping = () => {
+    for (const flush of [...typing]) flush();
+  };
+  window.addEventListener('pagehide', flushTyping);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushTyping();
+  });
+  /** @param {HTMLElement} field @param {() => void} save */
+  const autosave = (field, save) => {
+    let timer = 0;
+    const flush = () => {
+      clearTimeout(timer);
+      timer = 0;
+      typing.delete(flush);
+      save();
+    };
+    field.addEventListener('input', () => {
+      clearTimeout(timer);
+      typing.add(flush);
+      timer = window.setTimeout(flush, AUTOSAVE_MS);
+    });
+    field.addEventListener('blur', () => {
+      clearTimeout(timer);
+      timer = 0;
+      typing.delete(flush);
+    });
+  };
 
   const headerText = h('p', { class: 'rv-pattern-head n-caption n-muted' }, '');
   const aiBtn = button({ label: 'Copy for AI', icon: 'ai', variant: 'primary', onClick: () => void copyForAi() });
-  const saveBtn = button({ label: 'Save Pattern', icon: 'folder', onClick: () => void savePatternFolder(o.video()) });
+  const saveBtn = button({ label: 'Save Pattern', icon: 'folder', onClick: () => void savePatternFolder(o.video(), o.transcript()) });
   withTooltip(aiBtn, 'Copy for AI');
   const list = h('ol', { class: 'n-steps rv-steps', role: 'list', 'aria-label': 'Steps' });
   const body = h('div', { class: 'rv-steps-body' });
@@ -52,6 +95,7 @@ export function createStepsTab(o) {
   const copyForAi = async () => {
     if (aiBtn.getAttribute('aria-disabled') === 'true') return;
     const transcript = o.transcript();
+    await loadRedaction();
     const text = textForAi(o.video(), steps, transcript);
     const ok = await ui.copyText(text);
     if (!ok) {
@@ -134,12 +178,22 @@ export function createStepsTab(o) {
     }
     steps = steps.filter((s) => s.id !== step.id);
     await db.updateStep(step.id, (s) => ({ ...s, deleted: true, deletedAt: Date.now() }));
+    // Its section heading goes to the step that follows, unless that has its own (as a step left
+    // out of the Pattern passes its heading on); Undo takes it back.
+    const next = steps[index];
+    const heading = typeof step.section === 'string' && step.section !== '' ? step.section : null;
+    let carriedTo = null;
+    if (heading && next && !(typeof next.section === 'string' && next.section !== '')) {
+      Object.assign(next, { section: heading });
+      await db.updateStep(next.id, (s) => ({ ...s, section: heading }));
+      carriedTo = next.id;
+    }
     const timer = window.setTimeout(() => {
       lastDeleted = null;
       void purge(step);
       void render();
     }, UNDO_MS);
-    lastDeleted = { step, index, timer };
+    lastDeleted = { step, index, timer, carriedTo };
     await render();
     announce(`Step ${index + 1} deleted.`);
     /** @type {HTMLElement|null} */ (list.querySelector('.rv-step-undo .n-btn'))?.focus();
@@ -148,9 +202,14 @@ export function createStepsTab(o) {
 
   const undoDelete = async () => {
     if (!lastDeleted) return;
-    const { step, index, timer } = lastDeleted;
+    const { step, index, timer, carriedTo } = lastDeleted;
     clearTimeout(timer);
     lastDeleted = null;
+    const carried = carriedTo ? steps.find((s) => s.id === carriedTo) : null;
+    if (carried && carried.section === step.section) {
+      Object.assign(carried, { section: null });
+      await db.updateStep(carried.id, (s) => ({ ...s, section: null }));
+    }
     steps.splice(index, 0, { ...step, deleted: false });
     await db.updateStep(step.id, (s) => {
       const { deletedAt: _when, ...rest } = s;
@@ -210,6 +269,171 @@ export function createStepsTab(o) {
   };
 
   /**
+   * Saves a step's note (empty removes it), then bumps the Pattern.
+   * @param {string} stepId @param {string} value
+   */
+  const saveNote = async (stepId, value) => {
+    // By id: the list may have been reordered since the field was drawn.
+    const step = steps.find((s) => s.id === stepId);
+    if (!step) return;
+    const text = stripControl(value).trim().slice(0, MAX_NOTE);
+    const saved = typeof step.note === 'string' ? step.note : '';
+    if (text === saved) return;
+    Object.assign(step, { note: text === '' ? null : text });
+    await db.updateStep(step.id, (s) => ({ ...s, note: text === '' ? null : text }));
+    announce(text === '' ? 'Note removed' : 'Note saved');
+    await o.onChanged();
+  };
+
+  /**
+   * Saves a section heading above a step. Empty on a new heading cancels it; empty on a saved
+   * one puts the old text back (the Remove button takes a heading out).
+   * @param {string} stepId @param {string} value @param {HTMLInputElement} field
+   * @param {boolean} [typed] Saved while typing: the field is left as it is and an empty text waits.
+   */
+  const saveSection = async (stepId, value, field, typed = false) => {
+    const step = steps.find((s) => s.id === stepId);
+    if (!step) return;
+    const text = value.replace(/\s+/g, ' ').trim().slice(0, MAX_SECTION);
+    const saved = typeof step.section === 'string' ? step.section : '';
+    if (typed && text === '') return;
+    if (text === '') {
+      field.value = saved;
+      if (saved === '') {
+        sectionDrafts.delete(step.id);
+        await render();
+      } else {
+        announce("A heading can't be empty. Use Remove to take it out.");
+      }
+      return;
+    }
+    if (text === saved) return;
+    sectionDrafts.delete(step.id);
+    Object.assign(step, { section: text });
+    if (!typed) field.value = text;
+    // The card is not drawn again (a click on another card must not be lost): the button that
+    // added the heading goes away here.
+    field.closest('.n-step')?.querySelector('.rv-add-section')?.remove();
+    await db.updateStep(step.id, (s) => ({ ...s, section: text }));
+    announce('Section saved');
+    await o.onChanged();
+  };
+
+  /** @param {string} stepId */
+  const removeSection = async (stepId) => {
+    const step = steps.find((s) => s.id === stepId);
+    if (!step) return;
+    sectionDrafts.delete(step.id);
+    if (typeof step.section === 'string' && step.section !== '') {
+      Object.assign(step, { section: null });
+      await db.updateStep(step.id, (s) => ({ ...s, section: null }));
+      await o.onChanged();
+    }
+    await render();
+    announce('Section removed');
+    focusCard(steps.indexOf(step));
+  };
+
+  /** @param {string} stepId */
+  const addSection = async (stepId) => {
+    const step = steps.find((s) => s.id === stepId);
+    if (!step) return;
+    sectionDrafts.add(step.id);
+    await render();
+    /** @type {HTMLElement|null} */ (list.querySelector(`#sec-${CSS.escape(step.id)}`))?.focus();
+  };
+
+  /**
+   * The heading above a step: an editable field and a Remove button.
+   * @param {StepRecord} step @param {number} i @param {string} text
+   * @returns {HTMLElement}
+   */
+  const sectionRow = (step, i, text) => {
+    const id = `sec-${step.id}`;
+    const input = /** @type {HTMLInputElement} */ (
+      h('input', { class: 'n-input rv-section-input', id, type: 'text', maxlength: String(MAX_SECTION), placeholder: 'Section heading' })
+    );
+    input.value = text;
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        input.blur();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        input.value = text;
+        input.blur();
+      }
+    });
+    input.addEventListener('blur', () => void saveSection(step.id, input.value, input));
+    autosave(input, () => void saveSection(step.id, input.value, input, true));
+    const removeBtn = iconButton({ icon: 'close', label: `Remove the section heading above step ${i + 1}`, size: 'sm', onClick: () => void removeSection(step.id) });
+    withTooltip(removeBtn, 'Remove section');
+    return h(
+      'div',
+      { class: 'rv-section' },
+      h('label', { class: 'n-vh', for: id }, `Section heading above step ${i + 1}`),
+      input,
+      removeBtn,
+    );
+  };
+
+  /**
+   * The note field of a step, with its counter (near the limit) and the private-value warning.
+   * @param {StepRecord} step
+   * @returns {HTMLElement}
+   */
+  const noteField = (step) => {
+    const id = `note-${step.id}`;
+    const saved = typeof step.note === 'string' ? step.note : '';
+    const area = /** @type {HTMLTextAreaElement} */ (
+      h('textarea', { class: 'n-input rv-note', id, maxlength: String(MAX_NOTE), rows: '2', 'aria-describedby': `${id}-hint ${id}-count` })
+    );
+    area.value = saved;
+    const counter = h('p', { class: 'n-hint rv-note-count', id: `${id}-count`, 'aria-live': 'off' });
+    // One polite live region that stays in the page, so a screen reader hears the warning appear.
+    const warning = h('div', { class: 'rv-note-warning', role: 'status', 'aria-live': 'polite' });
+    const update = () => {
+      const n = Array.from(area.value).length;
+      counter.hidden = n < NOTE_COUNTER_FROM;
+      counter.textContent = `${n} of ${MAX_NOTE} characters`;
+      // Only a hint: the note is kept either way.
+      const looksPrivate = transcripts.hidePrivateText(area.value, redactionSettings()) !== area.value;
+      warning.replaceChildren(
+        ...(looksPrivate
+          ? [
+              h(
+                'div',
+                { class: 'n-notice n-notice-warn rv-notice' },
+                icon('warning'),
+                h('p', { class: 'rv-notice-text' }, 'This note may have something private in it, such as a password, a code or an email address. It goes into the Pattern with that part hidden, so check it before you share.'),
+              ),
+            ]
+          : []),
+      );
+    };
+    area.addEventListener('input', update);
+    area.addEventListener('blur', () => void saveNote(step.id, area.value));
+    autosave(area, () => void saveNote(step.id, area.value));
+    area.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        area.value = typeof step.note === 'string' ? step.note : '';
+        update();
+        area.blur();
+      }
+    });
+    update();
+    return h(
+      'div',
+      { class: 'n-field' },
+      h('label', { class: 'n-label', for: id }, 'Note'),
+      area,
+      h('p', { class: 'n-hint', id: `${id}-hint` }, 'A tip or a warning for this step, and why it matters. It shows in the Pattern and in Copy for AI.'),
+      counter,
+      warning,
+    );
+  };
+
+  /**
    * @param {StepRecord} step
    * @param {number} i
    * @returns {Promise<HTMLElement>}
@@ -250,6 +474,7 @@ export function createStepsTab(o) {
         ]),
     });
     const when = stepTime(step);
+    const hasSection = typeof s.section === 'string' && s.section !== '';
     const page = s.page?.url ?? '';
     const meta = h(
       'div',
@@ -293,6 +518,8 @@ export function createStepsTab(o) {
       });
       detail.push(
         h('div', { class: 'n-field' }, h('label', { class: 'n-label', for: fieldId }, 'Instruction'), area),
+        noteField(step),
+        ...(hasSection ? [] : [button({ label: 'Add section above', icon: 'plus', variant: 'quiet', size: 'sm', className: 'rv-add-section', onClick: () => void addSection(step.id) })]),
         h('dl', { class: 'rv-step-facts' },
           h('dt', { class: 'n-caption n-muted' }, 'Page'),
           h('dd', { class: 'rv-selectable' }, page),
@@ -318,11 +545,18 @@ export function createStepsTab(o) {
     const li = h(
       'li',
       { class: `n-step rv-step${expanded ? ' rv-step-open' : ''}`, 'aria-current': expanded ? 'true' : null, 'data-step-id': step.id },
-      h('div', { class: 'n-step-body' }, head, picture, ...detail),
+      h(
+        'div',
+        { class: 'n-step-body' },
+        hasSection || sectionDrafts.has(step.id) ? sectionRow(step, i, hasSection ? s.section : '') : null,
+        head,
+        picture,
+        ...detail,
+      ),
     );
     li.addEventListener('keydown', (e) => {
       if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-      if (e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
       e.preventDefault();
       void move(i, e.key === 'ArrowUp' ? i - 1 : i + 1);
     });
@@ -437,7 +671,7 @@ export function createStepsTab(o) {
 
   list.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && lastDeleted) {
-      if (e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
       e.preventDefault();
       e.stopPropagation();
       void undoDelete();
@@ -452,6 +686,7 @@ export function createStepsTab(o) {
       const gone = await db.takeDeletedSteps(videoId, (s) => typeof s.deletedAt === 'number' && now - s.deletedAt < UNDO_MS);
       for (const s of gone) if (s.shotFile) await opfs.deleteFile(videoId, `steps/${s.shotFile}`).catch(() => undefined);
       steps = await db.getSteps(videoId);
+      await loadRedaction();
       await render();
     },
     /** Re-render (edits changed the step times). */

@@ -167,3 +167,21 @@ test('review B: DELETE segments removes the raw transcript parts, all or those o
   assert.equal(env.DB.get('SELECT COUNT(*) AS n FROM segments WHERE video_id = ?', video.id).n, 0);
   assert.equal((await call(env, 'DELETE', `/api/videos/${newVideoId()}/segments`)).status, 404);
 });
+
+test('narration: a steps-only video takes segments and the stitched transcript files', async () => {
+  const { env } = makeEnv();
+  const { video } = await createVideo(env, { kind: 'steps', media: null });
+  const res = await postSegment(env, video.id, 0, wav({ seconds: 2 }), 'startMs=0&durationMs=30000');
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).cues.length, 2);
+  assert.equal((await call(env, 'GET', `/api/videos/${video.id}/segments`)).status, 200);
+  const put = (/** @type {string} */ name, /** @type {string} */ body, /** @type {string} */ type) =>
+    call(env, 'PUT', `/api/videos/${video.id}/files/${name}`, { body, headers: { 'Content-Type': type } });
+  const transcript = { version: 1, language: 'en', durationMs: 30000, cues: [{ startMs: 0, endMs: 2400, text: 'So today I am going to show you.' }] };
+  assert.equal((await put('transcript.json', JSON.stringify(transcript), 'application/json')).status, 200);
+  assert.equal((await put('captions.vtt', 'WEBVTT\n\n00:00.000 --> 00:02.400\nSo today I am going to show you.\n', 'text/vtt')).status, 200);
+  const info = await (await call(env, 'GET', `/api/videos/${video.id}`)).json();
+  assert.equal(info.kind, 'steps');
+  assert.equal(info.hasTranscript, true);
+  assert.equal(env.DB.get('SELECT status FROM videos WHERE id = ?', video.id).status, 'processing', 'still waits for its pattern');
+});

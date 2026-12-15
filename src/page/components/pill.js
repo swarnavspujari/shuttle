@@ -505,6 +505,8 @@ export function mountPill(root, o) {
         stepsStatus,
         sepA,
         pauseButton,
+        // Narrating: a visible way to mute the microphone (its audio goes to the transcript only).
+        r?.micOn ? micButton : null,
         sepB,
         finishButton,
       ];
