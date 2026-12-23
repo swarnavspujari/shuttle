@@ -1,6 +1,6 @@
 # Privacy
 
-> **Status:** matches the manifest and the data flows of version 0.3.0 (`docs/contracts.md`). Keep
+> **Status:** matches the manifest and the data flows of version 0.3.1 (`docs/contracts.md`). Keep
 > it in step with them: a change to a permission, a network call or a stored item changes this page
 > in the same commit.
 

@@ -7,10 +7,11 @@ import { ASSET_VERSION } from './asset-version.js';
 export const ASSET_BASE = `/assets/${ASSET_VERSION}`;
 
 /**
- * @param {{ title: string, body: import('../html.js').SafeHtml, page: string, refreshMs?: number }} o
- *   `page` names the page kind for viewer.js (`viewer`, `gate`, `state`, `almost-ready`).
+ * @param {{ title: string, body: import('../html.js').SafeHtml, page: string, refreshMs?: number, head?: import('../html.js').SafeHtml }} o
+ *   `page` names the page kind for viewer.js (`viewer`, `gate`, `state`, `almost-ready`); `head`
+ *   adds elements to the head.
  */
-export function documentHtml({ title, body, page, refreshMs }) {
+export function documentHtml({ title, body, page, refreshMs, head }) {
   return html`<!doctype html>
 <html lang="en">
 <head>
@@ -20,7 +21,7 @@ export function documentHtml({ title, body, page, refreshMs }) {
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>${title}</title>
-<link rel="icon" href="${ASSET_BASE}/icons/logo.svg" type="image/svg+xml">
+${head}<link rel="icon" href="${ASSET_BASE}/icons/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="${ASSET_BASE}/tokens.css">
 <link rel="stylesheet" href="${ASSET_BASE}/base.css">
 <link rel="stylesheet" href="${ASSET_BASE}/shuttle.css">

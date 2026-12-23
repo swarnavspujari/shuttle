@@ -129,6 +129,55 @@ test('delete recording removes everything, here and on the server, and opens not
   expect(reviewOpened(context, videoId)).toBe(false);
 });
 
+for (const kind of ['steps', 'video']) {
+  for (const [first, second, gap] of /** @type {const} */ ([['stop', 'discard', 0], ['stop', 'discard', 400], ['discard', 'stop', 0]])) {
+    test(`${first}, then ${second} ${gap} ms later (${kind}): a deleted recording is never sent or brought back`, async ({ context, extensionId, serviceWorker }) => {
+      const { page, tabId, popup } = await setup(context, extensionId, serviceWorker);
+      const options = kind === 'video' ? tabOptions({ captureSteps: true }) : { ...tabOptions({ captureSteps: true }), kind, source: null, tabAudio: false };
+      const { sessionId, videoId } = await ask(popup, 'sw', 'sw/rec-start', { options, tabId, streamId: null });
+      await waitForRec(popup, (r) => r?.state === 'recording' && r.link !== null, 'recording with a link');
+      await page.bringToFront();
+      await delay(3000); // The page's own step and its picture are over.
+      // The last step's picture takes a while: Stop waits for it.
+      await serviceWorker.evaluate(() => {
+        const real = chrome.tabs.captureVisibleTab.bind(chrome.tabs);
+        /** @type {any} */ (chrome.tabs).captureVisibleTab = async (/** @type {number} */ w, /** @type {any} */ o) => {
+          /** @type {any} */ (globalThis).capturing = true;
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          return real(w, o);
+        };
+      });
+      await page.evaluate(() => {
+        document.body.prepend(Object.assign(document.createElement('button'), { id: 'last', textContent: 'Last' }));
+      });
+      await page.locator('#last').click();
+      await pollUntil(() => serviceWorker.evaluate(() => /** @type {any} */ (globalThis).capturing === true), { message: 'the picture', intervalMs: 20 });
+      // The second one may come when the recording is gone already.
+      const command = (/** @type {string} */ c) =>
+        ask(popup, 'offscreen', 'off/command', { sessionId, command: c, reason: c === 'stop' ? 'stopped' : null }).catch((e) => {
+          if (!/E_NOT_RECORDING|failed: undefined|Receiving end|message port closed/.test(String(e))) throw e;
+        });
+      const sent = [command(first)];
+      await delay(gap);
+      sent.push(command(second));
+      await Promise.all(sent);
+      await waitForRec(popup, (r) => r === null, 'idle');
+      await delay(2500);
+      expect(await videoRecord(popup, videoId)).toBeNull();
+      expect(await hasFolder(popup, videoId)).toBe(false);
+      const left = await popup.evaluate(async (id) => {
+        const db = await import(chrome.runtime.getURL('src/store/db.js'));
+        return [...(await db.listJobs(id)).map((/** @type {any} */ j) => j.type), ...(await db.getSteps(id)).map((/** @type {any} */ s) => s.action)];
+      }, videoId);
+      expect(left).toEqual([]);
+      const mine = server.requests.filter((r) => r.path.startsWith(`/api/videos/${videoId}`));
+      expect(mine.at(-1)?.method).toBe('DELETE');
+      expect(mine.filter((r) => r.path.includes('/files/') || r.path.endsWith('/complete'))).toEqual([]);
+      expect(reviewOpened(context, videoId)).toBe(false);
+    });
+  }
+}
+
 test('cancelling the countdown keeps nothing and deletes the server video', async ({
   context,
   extensionId,

@@ -1,7 +1,7 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { autoExpectedResult, autoPreconditions, buildPattern, screenshotName, serializePattern, validatePattern } from '../../../src/lib/pattern.js';
+import { autoExpectedResult, autoPreconditions, buildPattern, keptSteps, patternSteps, screenshotName, serializePattern, stepVideoMs, validatePattern } from '../../../src/lib/pattern.js';
 import { GOLDEN_PATTERN } from './golden.js';
 
 const G = GOLDEN_PATTERN;
@@ -144,6 +144,8 @@ test('T-15: buildPattern leaves out steps inside a trimmed or cut part, with the
   // Step 2 (9840 ms) is inside the cut; step 6 (41 030 ms) is after the trimmed end.
   input.video.edits = { trimStartMs: 3000, trimEndMs: 40_000, cuts: [{ startMs: 7000, endMs: 10_000 }] };
   const recorded = input.steps;
+  // As recorded since 0.3.1: with the time of the picture (0.3.0: the next test but one).
+  for (const s of recorded) s['shotMs'] = s['timestampMs'];
   Object.assign(/** @type {Record<string, any>} */ (recorded[1]), { action: 'type', value: 'said-only-in-the-cut', page: { url: 'https://cut.example/only-here', title: 'Cut page' } });
   const p = buildPattern(input);
   assert.deepEqual(p.steps.map((s) => s.id), [recorded[0]?.['id'], recorded[2]?.['id'], recorded[3]?.['id'], recorded[4]?.['id']]);
@@ -323,4 +325,62 @@ test('1.6 validatePattern: target and selector rules, one failing case each', ()
   }
   assert.match(errorsAfter((p) => (p.steps[4].target = 'x')).join('\n'), /target must be null or an object/);
   assert.deepEqual(errorsAfter((p) => (p.steps[4].target = null)), []);
+});
+
+test('trims: typing belongs to the part where it was done (T-15)', () => {
+  // Typed 7.0 to 9.0 s; the field was left at 14.7 s.
+  const steps = [{ id: 'a', action: 'type', timestampMs: 7000, doneMs: 9000, leftMs: 14_700 }, { id: 'b', action: 'click', timestampMs: 14_700 }];
+  /** @param {[number, number][]} cuts */
+  const editsOf = (cuts) => ({ trimStartMs: 0, trimEndMs: null, cuts: cuts.map(([startMs, endMs]) => ({ startMs, endMs })) });
+  /** @param {[number, number][]} cuts */
+  const kept = (cuts) => keptSteps({ kind: 'video', edits: editsOf(cuts) }, steps).map((s) => s.id);
+  assert.deepEqual(kept([]), ['a', 'b']);
+  assert.deepEqual(kept([[6000, 10_000]]), ['b'], 'the typing was cut, although the field was left later');
+  assert.deepEqual(kept([[8000, 10_000]]), ['b'], 'its end was cut');
+  assert.deepEqual(kept([[14_000, 15_000]]), ['a'], 'only the click was cut');
+  assert.deepEqual(kept([[6000, 8000]]), ['a', 'b'], 'its beginning was cut: the video shows the rest');
+  const at = (/** @type {[number, number][]} */ cuts) => stepVideoMs(/** @type {any} */ (steps[0]), editsOf(cuts), 20_000);
+  assert.equal(at([]), 7000);
+  assert.equal(at([[1000, 2000]]), 6000);
+  assert.equal(at([[6000, 8000]]), 6000, 'the first moment of it that stays');
+  assert.equal(at([[6000, 9000]]), 6000);
+});
+
+test('a page opened by Enter after slow typing is still that step\'s page', () => {
+  const page = (/** @type {string} */ url) => ({ url, urlPattern: url, title: 'P' });
+  const steps = [
+    { id: 'a', action: 'type', key: 'Enter', timestampMs: 1000, doneMs: 3000, leftMs: 15_000, page: page('https://a.test/') },
+    { id: 'n', action: 'navigate', key: null, timestampMs: 16_000, page: page('https://a.test/next') },
+  ];
+  assert.deepEqual(patternSteps({ kind: 'steps' }, steps).map((s) => s.id), ['a']);
+});
+
+test('a picture taken in a cut part is not in the Pattern; the step stays (T-15)', () => {
+  // Typed 7 to 9 s, left (and its picture taken) at 14.7 s.
+  const base = { id: 's_a', page: { url: 'https://a.test/', title: 'A' }, target: null, value: 'x', shotFile: 's_a.webp' };
+  const typed = { ...base, action: 'type', timestampMs: 7000, doneMs: 9000, leftMs: 14_700, shotMs: 14_700 };
+  /** @param {Record<string, any>} step @param {[number, number][]} cuts */
+  const shot = (step, cuts, trimStartMs = 0) => {
+    const edits = { trimStartMs, trimEndMs: null, cuts: cuts.map(([startMs, endMs]) => ({ startMs, endMs })) };
+    const p = buildPattern({ video: { id: 'v_a', kind: 'video', durationMs: 30_000, edits }, steps: [step], title: 't', createdAt: '2026-12-23T00:00:00.000Z', appVersion: '1', browser: 'b', durationMs: 30_000 });
+    return p.steps.map((s) => s.screenshot);
+  };
+  assert.deepEqual(shot(typed, []), ['steps/step-01.webp']);
+  assert.deepEqual(shot(typed, [[14_000, 15_000]]), [null]);
+  assert.deepEqual(shot(typed, [[14_650, 14_690]]), [null], 'a cut right next to it');
+  assert.deepEqual(shot(typed, [[10_000, 12_000]]), ['steps/step-01.webp']);
+  // A click whose picture was taken at pointerdown, or reused from the step before, inside the cut.
+  const click = { ...base, action: 'click', timestampMs: 5400, doneMs: 5300, shotMs: 4600 };
+  assert.deepEqual(shot(click, [[4000, 5000]]), [null]);
+  assert.deepEqual(shot(click, [], 5000), [null]);
+  // A page that was reported in the cut, although it was stored after it.
+  assert.deepEqual(shot({ ...click, action: 'navigate' }, [[5000, 5350]]), []);
+  // Recorded by 0.3.0: its picture is of some moment in the 1.5 s before its time.
+  const old = { ...base, action: 'click', timestampMs: 14_700 };
+  assert.deepEqual(shot(old, [[13_000, 13_500]]), [null], 'cut 1.2 s before the step');
+  assert.deepEqual(shot(old, [[13_900, 13_950]]), [null], 'a short cut in between');
+  assert.deepEqual(shot(old, [], 14_000), [null], 'the beginning trimmed');
+  assert.deepEqual(shot(old, [[11_000, 12_900]]), ['steps/step-01.webp']);
+  assert.deepEqual(shot(old, []), ['steps/step-01.webp']);
+  assert.deepEqual(shot({ ...base, action: 'type', timestampMs: 14_700 }, [[10_000, 12_000]]), ['steps/step-01.webp']);
 });

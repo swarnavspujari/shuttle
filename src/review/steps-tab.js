@@ -6,7 +6,7 @@
  */
 
 import { stripControl } from '../lib/text.js';
-import { db, edits, instructions, opfs, time, transcripts, ui } from './deps.js';
+import { db, instructions, opfs, patterns, time, transcripts, ui } from './deps.js';
 import { aiStepCount, copiedForAiText, loadRedaction, redactionSettings, savePatternFolder, textForAi } from './files.js';
 import { blurAreas, openHideDialog } from './hide-dialog.js';
 import { openLightbox } from './lightbox.js';
@@ -123,7 +123,7 @@ export function createStepsTab(o) {
     const v = o.video();
     const ts = /** @type {any} */ (step).timestampMs;
     if (v.kind !== 'video' || typeof ts !== 'number') return '';
-    const edited = edits.toEdited(ts, v.edits, v.durationMs);
+    const edited = patterns.keptSteps(v, [step]).length > 0 ? patterns.stepVideoMs(step, v.edits, v.durationMs) : null;
     return edited === null ? 'cut' : time.formatDuration(edited);
   };
 
@@ -488,6 +488,9 @@ export function createStepsTab(o) {
       s.redacted ? hiddenBadge() : null,
       // No picture: the tab was not in front, or the page was too big to blur in time.
       !step.shotFile ? h('span', { class: 'n-badge rv-no-picture', title: 'Shuttle takes a picture only of the recorded tab while it is in front.' }, 'No picture') : null,
+      step.shotFile && when !== 'cut' && !patterns.pictureOf(o.video(), step)
+        ? h('span', { class: 'n-badge rv-no-picture', title: 'This picture was taken in a part you cut, so it is not on your link.' }, 'Picture cut')
+        : null,
     );
     const head = h(
       'div',

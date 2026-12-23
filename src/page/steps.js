@@ -54,9 +54,10 @@
 
   /**
    * @param {import('../shared/types.js').StepEvent} event
+   * @param {{ view: string, ownPage: boolean }} page
    * @returns {Promise<boolean>}
    */
-  const send = async (event) => {
+  const send = async (event, page) => {
     if (sessionId === null) return false;
     const reply = await chrome.runtime.sendMessage({
       v: 1,
@@ -64,6 +65,8 @@
       type: 'sw/step-event',
       sessionId,
       event,
+      view: page.view,
+      ownPage: page.ownPage,
     });
     return Boolean(reply && reply.ok === true && reply.accepted === true);
   };
@@ -85,9 +88,9 @@
     if (msg.type === 'page/steps-rects') {
       // Only the top frame answers: it works out the blur for the whole picture (its own fields,
       // same-origin frames, and every other-origin frame as a whole) right before the capture.
-      if (window.top !== window || !exactKeys(msg, ['sessionId']) || msg.sessionId !== sessionId) return false;
-      loadCore().then(
-        (c) => sendResponse({ ok: true, ...c.topRects() }),
+      if (window.top !== window || !exactKeys(msg, ['sessionId', 'settled']) || msg.sessionId !== sessionId) return false;
+      loadCore().then(async (c) => (msg.settled === true ? c.settledTopRects() : c.topRects())).then(
+        (r) => sendResponse({ ok: true, ...r }),
         () => sendResponse({ ok: false, error: { code: 'E_INTERNAL', message: 'Not loaded.' } }),
       );
       return true;
@@ -130,8 +133,11 @@
             // taken before the page paints them hidden.
             const uiRects = host()?.preShot?.() ?? [];
             chrome.runtime
-              .sendMessage({ v: 1, target: 'sw', type: 'sw/step-preshot', sessionId: msg.sessionId, rects: r.rects, uiRects, viewport: r.viewport })
+              .sendMessage({ v: 1, target: 'sw', type: 'sw/step-preshot', sessionId: msg.sessionId, ...r, uiRects })
               .catch(() => undefined);
+          },
+          left: (r) => {
+            chrome.runtime.sendMessage({ v: 1, target: 'sw', type: 'sw/step-left', sessionId: msg.sessionId, ...r }).catch(() => undefined);
           },
         });
         sendResponse({ ok: true });

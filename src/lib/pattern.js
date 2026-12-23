@@ -1,5 +1,5 @@
 // @ts-check
-import { toEdited } from './edits.js';
+import { mapSpanToEdited, toEdited } from './edits.js';
 import { writeInstruction } from './instructions.js';
 import { cleanUrl, urlPattern } from './redact.js';
 import { rankSelectors } from './selectors.js';
@@ -315,7 +315,9 @@ function isRemoved(ms, e) {
 
 /**
  * The steps that stay in a video's Pattern: a step recorded inside a trimmed or cut part is left
- * out with what was cut (its address, value and picture are not published, T-15).
+ * out with what was cut (its address, value and picture are not published, T-15). Typing belongs to
+ * the part where it was done (its last input): when only its beginning was cut, the video still
+ * shows it.
  * @template {Record<string, any>} S
  * @param {{ kind: 'video'|'steps', edits?: Partial<Edits>|null }} video
  * @param {S[]} steps
@@ -323,7 +325,46 @@ function isRemoved(ms, e) {
  */
 export function keptSteps(video, steps) {
   if (video.kind !== 'video') return steps;
-  return steps.filter((s) => !isRemoved(int(s['timestampMs']), video.edits));
+  return steps.filter((s) => !isRemoved(int(s['doneMs'] ?? s['timestampMs']), video.edits));
+}
+
+/** A picture this close to a removed part can show what the video shows inside it. */
+const PICTURE_MARGIN_MS = 250;
+/** How much older than its step a picture of 0.3.0 can be (it kept no `shotMs`). */
+const OLD_PICTURE_MS = 1500;
+
+/**
+ * The picture of a step that may be published: null when it was taken inside a trimmed or cut part.
+ * The picture has its own moment (`shotMs`): the one of a typed step is taken when the field is
+ * left, which can be long after the typing. A step of 0.3.0 or before has no `shotMs`: its picture
+ * was taken at some moment of the OLD_PICTURE_MS before the step's time.
+ * @param {{ kind: 'video'|'steps', edits?: Partial<Edits>|null }} video
+ * @param {Record<string, any>} step
+ * @returns {string|null} Its `shotFile`.
+ */
+export function pictureOf(video, step) {
+  const file = step['shotFile'] || null;
+  if (!file || video.kind !== 'video') return file;
+  const known = typeof step['shotMs'] === 'number';
+  const at = known ? step['shotMs'] : int(step['timestampMs']);
+  const from = Math.max(0, at - (known ? 0 : OLD_PICTURE_MS) - PICTURE_MARGIN_MS);
+  const to = at + PICTURE_MARGIN_MS;
+  const e = video.edits;
+  return isRemoved(from, e) || isRemoved(to, e) || (e?.cuts ?? []).some((c) => c.startMs < to && c.endMs > from) ? null : file;
+}
+
+/**
+ * The time of a kept step in the edited video: when it began, or, when that was cut, the first
+ * moment of it that stays.
+ * @param {Record<string, any>} s
+ * @param {Partial<Edits>|null|undefined} edits
+ * @param {number} durationMs Length of the original.
+ * @returns {number|null}
+ */
+export function stepVideoMs(s, edits, durationMs) {
+  const from = int(s['timestampMs']);
+  const done = int(s['doneMs'] ?? from);
+  return toEdited(from, edits, durationMs) ?? mapSpanToEdited(from, done, edits, durationMs)?.startMs ?? toEdited(done, edits, durationMs);
 }
 
 /** A navigation this soon after a click, Enter or choice is what that step caused. */
@@ -355,7 +396,7 @@ function openedBy(prev, nav) {
   const to = noHash(nav['page']?.url);
   if (to === '' || to === noHash(prev['page']?.url)) return false;
   if (prev['after'] && noHash(prev['after'].url) !== to) return false;
-  const gap = int(nav['timestampMs']) - int(prev['timestampMs']);
+  const gap = int(nav['timestampMs']) - int(prev['leftMs'] ?? prev['timestampMs']);
   return gap >= 0 && gap <= CAUSED_WITHIN_MS;
 }
 
@@ -475,7 +516,7 @@ function sectionsOf(all, kept) {
  * `after` is the page it opened. A step without a recorded `after` gets one from the next step when
  * it can open a page and the next step is on another page. A step may be a stored step record (it
  * has `shotFile`, no `index`) or a pattern step. `index` and `screenshot` are set here
- * (`steps/step-NN.webp` when the step has a picture), `videoMs` is computed from the edit list,
+ * (`steps/step-NN.webp` when the step has a picture that was not cut, `pictureOf`), `videoMs` is computed from the edit list,
  * `instruction` is written unless the author edited it, secret query values are removed from
  * addresses again, and a hidden value is never kept.
  * @param {{ video: { id: string, kind: 'video'|'steps', durationMs: number, edits?: Edits,
@@ -512,7 +553,7 @@ export function buildPattern({ video, steps, title, createdAt, appVersion, brows
       id: String(s['id'] ?? ''),
       action: s['action'],
       timestampMs: int(s['timestampMs']),
-      videoMs: video.kind === 'video' ? toEdited(int(s['timestampMs']), video.edits, video.durationMs) : null,
+      videoMs: video.kind === 'video' ? stepVideoMs(s, video.edits, video.durationMs) : null,
       page,
       frame: Array.isArray(s['frame'])
         ? s['frame'].map((/** @type {any} */ f) => ({ url: cleanUrl(String(f.url ?? '')), selectors: Array.isArray(f.selectors) ? f.selectors.slice(0, 5) : [] }))
@@ -523,7 +564,7 @@ export function buildPattern({ video, steps, title, createdAt, appVersion, brows
       redacted,
       redactedKind: redacted ? redactedKind ?? 'private-field' : null,
       after,
-      screenshot: s['shotFile'] || s['screenshot'] ? screenshotName(index) : null,
+      screenshot: (s['shotFile'] ? pictureOf(video, s) : s['screenshot']) ? screenshotName(index) : null,
       instruction: '',
       edited: Boolean(s['edited']),
     };

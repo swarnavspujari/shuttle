@@ -338,14 +338,39 @@ test('bubble: "Change size" cycles S, M, L and the size is remembered', async ({
   await boxWhere(bubble, (b) => b.width === 280, 'L');
   await realClick(page, resize);
   await boxWhere(bubble, (b) => b.width === 140, 'S');
+  // The size is saved a moment after the last change (debounced), and earlier changes are saved
+  // too when the clicks are slower than that: wait for the last one, not for any save.
   const saved = await pollUntil(
-    () =>
-      h.sw.evaluate(
+    async () => {
+      const size = await h.sw.evaluate(
         async () => /** @type {any} */ (await chrome.storage.local.get('bubble'))['bubble']?.size ?? null,
-      ),
-    { message: 'saved size' },
+      );
+      return size === 'S' ? size : null;
+    },
+    { message: 'saved size S' },
   );
   expect(saved).toBe('S');
+});
+
+test('bubble: hide and show while the camera is still opening are not lost', async ({ h, page }) => {
+  // The camera never opens in this test (a permission prompt that nobody answers, or a slow device).
+  await h.context.addInitScript(() => {
+    if (location.pathname.endsWith('/bubble.html')) {
+      navigator.mediaDevices.getUserMedia = () => new Promise(() => undefined);
+    }
+  });
+  await page.goto(`${h.origin}/bucket.html`);
+  await mountUi(h, page);
+  const bubble = await extFrame(page, 'bubble');
+  const group = bubble.getByRole('group', { name: /^Camera bubble/ });
+  await boxWhere(bubble, (b) => b.width === 200, 'bubble M');
+  await group.focus();
+  await page.keyboard.press('h');
+  await pollUntil(async () => (await frameBox(bubble)) === null, { message: 'bubble hidden' });
+  // The service worker's copy of the state says "shown" again (the pill's button): the bubble follows.
+  const pill = await extFrame(page, 'pill');
+  await realClick(page, pill.getByRole('button', { name: 'Show camera' }));
+  await boxWhere(bubble, (b) => b.width === 200, 'bubble shown again');
 });
 
 test('a frame opened outside the page host stays inert, even with the live session id in its URL (T-18)', async ({ h, page }) => {

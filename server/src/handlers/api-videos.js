@@ -55,7 +55,7 @@ function aiDailySeconds(env) {
 
 /** GET /api/health (no auth). @param {RouteContext} rc */
 export async function health(rc) {
-  return json({ name: 'shuttle', version: rc.env.APP_VERSION || '0.3.0', apiVersion: 1 });
+  return json({ name: 'shuttle', version: rc.env.APP_VERSION || '0.3.1', apiVersion: 1 });
 }
 
 /** GET /api/me. @param {RouteContext} rc */

@@ -102,7 +102,7 @@ async function handle(msg) {
     case MSG.PING:
       return { recording: session.isLive(), pendingJobs: await queue.openCount() };
     case MSG.STEP_ADD:
-      return addStep(/** @type {any} */ (msg));
+      return session.trackStep(addStep(/** @type {any} */ (msg)));
     default:
       throw new ShuttleError(ERR.E_BAD_MESSAGE, 'This message type is not known.');
   }

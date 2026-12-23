@@ -133,9 +133,13 @@ const VALID = {
   [MSG.OPEN_RECORDER]: { fields: { options: recOptions() }, from: 'popup' },
   [MSG.REC_STATE]: { fields: { state: recState() }, from: 'offscreen' },
   [MSG.PROGRESS]: { fields: { videoId: VIDEO, progress: PROGRESS }, from: 'offscreen' },
-  [MSG.STEP_EVENT]: { fields: { sessionId: SESSION, event: stepEvent() }, from: 'content' },
+  [MSG.STEP_EVENT]: { fields: { sessionId: SESSION, event: stepEvent(), view: `${'a1'.repeat(12)}:0`, ownPage: false }, from: 'content' },
   [MSG.STEP_PRESHOT]: {
-    fields: { sessionId: SESSION, rects: [{ x: 1, y: 2, width: 3, height: 4 }], uiRects: [], viewport: { width: 1280, height: 720, devicePixelRatio: 1 } },
+    fields: { sessionId: SESSION, rects: [{ x: 1, y: 2, width: 3, height: 4 }], uiRects: [], viewport: { width: 1280, height: 720, devicePixelRatio: 1 }, view: `${'a1'.repeat(12)}:0`, changes: 0 },
+    from: 'content',
+  },
+  [MSG.STEP_LEFT]: {
+    fields: { sessionId: SESSION, rects: [], viewport: { width: 1280, height: 720, devicePixelRatio: 1 }, view: `${'a1'.repeat(12)}:3`, changes: 2 },
     from: 'content',
   },
   [MSG.INJECT_UI]: { fields: { tabId: 7 }, from: 'popup' },
@@ -162,6 +166,7 @@ const VALID = {
       reuseLast: false,
       shotRects: [{ x: 1, y: 2, width: 3, height: 4 }],
       shotViewport: { width: 1280, height: 720, devicePixelRatio: 1 },
+      shotAt: 1_700_000_000_000,
       noPicture: false,
     },
     from: 'sw',
@@ -200,7 +205,7 @@ const VALID = {
   [MSG.UI_UNMOUNT]: { fields: { sessionId: SESSION }, from: 'sw' },
   [MSG.STEPS_START]: { fields: { sessionId: SESSION, hideEmails: true, words: ['secret'] }, from: 'sw' },
   [MSG.STEPS_STOP]: { fields: { sessionId: SESSION }, from: 'sw' },
-  [MSG.STEPS_RECTS]: { fields: { sessionId: SESSION }, from: 'sw' },
+  [MSG.STEPS_RECTS]: { fields: { sessionId: SESSION, settled: true }, from: 'sw' },
   [MSG.FRAME_HELLO]: { fields: {}, from: 'frame' },
   [MSG.FRAME_LAYOUT]: { fields: { sessionId: SESSION, op: 'move', x: -12, y: 3 }, from: 'frame' },
   [MSG.UI_FRAME_HELLO]: { fields: { sessionId: SESSION, frame: 'pill' }, from: 'sw' },
@@ -318,7 +323,7 @@ test('field rules: sessionId, videoId, streamId, screenshot, words', () => {
   assert.ok(!ok(MSG.JOB_DELETE, { videoId: `${VIDEO}\n` }, 'popup'));
   assert.ok(!ok(MSG.JOB_KICK, { videoId: 'nope' }, 'library'));
   const add = VALID[MSG.STEP_ADD]?.fields ?? {};
-  const none = { screenshot: null, shotRects: null, shotViewport: null };
+  const none = { screenshot: null, shotRects: null, shotViewport: null, shotAt: null };
   assert.ok(ok(MSG.STEP_ADD, { ...add, ...none, reuseLast: true }, 'sw'));
   assert.ok(ok(MSG.STEP_ADD, { ...add, ...none, noPicture: true }, 'sw'));
   assert.ok(!ok(MSG.STEP_ADD, { ...add, reuseLast: true }, 'sw'), 'reuseLast with a screenshot');

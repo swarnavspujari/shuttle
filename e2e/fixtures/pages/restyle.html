@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Restyled page</title>
+<style>
+  body { margin: 0; font: 16px system-ui, sans-serif; height: 1400px; background: rgb(240, 200, 80); }
+  main { position: absolute; top: 40px; left: 40px; width: 560px; }
+  .field { margin: 0 0 22px; border-bottom: 2px solid #777; transition: border-color 0.2s, background-color 0.2s; }
+  .field label { display: block; color: #444; transition: color 0.2s; }
+  .field.focused { border-color: #2357c4; background: #fff6; }
+  .field.focused label { color: #2357c4; }
+  .field.touched { border-color: #555; }
+  input { font: 20px monospace; width: 320px; height: 36px; box-sizing: border-box; border: 0; }
+  /* A private field: wide stripes, so a picture where it is not blurred is easy to tell. */
+  #password, #second { color: transparent; background: repeating-linear-gradient(90deg, #f0f 0 8px, #0f0 8px 16px); }
+  #box { position: absolute; top: 60px; left: 700px; }
+  #second { display: block; width: 320px; height: 48px; }
+  .away { transform: translateY(300px); }
+  .slide { transition: transform 0.12s linear; }
+  .bounce { animation: bounce 0.5s linear; }
+  @keyframes bounce { 50% { transform: translateY(300px); } }
+  .closed { display: none; }
+  #ticker { width: 300px; height: 40px; overflow: hidden; }
+  #ticker p { width: 3000px; margin: 0; }
+  button { font: inherit; padding: 8px 14px; margin: 0 8px 16px 0; }
+</style>
+</head>
+<body>
+<main>
+  <form id="login" action="/pages/shot-b.html">
+    <div class="field"><label for="user">User name</label><input id="user" name="user"></div>
+    <div class="field"><label for="password">Password</label><input id="password" type="password"></div>
+    <button id="submit">Log in</button>
+  </form>
+  <button id="plain" type="button">Refresh</button><button id="other" type="button">Details</button>
+  <div id="ticker"><p>News that goes by all the time, news that goes by all the time, news that goes by all the time.</p></div>
+</main>
+<div id="box"><input id="second" type="password" value="hunter22secret"></div>
+<script>
+  // ?every=html: a library restyles <html> and a wrapper on every frame. ?every=scroll: a widget
+  // scrolls by itself. ?move=…: what `move()` does to the private field on the right
+  // (and "Log in" does not leave the page).
+  const params = new URLSearchParams(location.search);
+  const box = document.getElementById('box');
+  let n = 0;
+  const frame = () => {
+    n += 1;
+    if (params.get('every') === 'html') {
+      document.documentElement.style.setProperty('--time', String(n));
+      document.documentElement.className = n % 2 ? 'tick' : 'tock';
+      document.querySelector('main').className = n % 2 ? 'tick' : 'tock';
+    }
+    if (params.get('every') === 'scroll') document.getElementById('ticker').scrollLeft = n % 600;
+    requestAnimationFrame(frame);
+  };
+  if (params.has('every')) requestAnimationFrame(frame);
+  // As component libraries do: the field's wrapper gets other classes with the focus.
+  for (const field of document.querySelectorAll('.field')) {
+    field.addEventListener('focusin', () => field.classList.add('focused'));
+    field.addEventListener('focusout', () => field.classList.replace('focused', 'touched'));
+  }
+  const move = params.get('move');
+  if (move) document.getElementById('login').addEventListener('submit', (e) => e.preventDefault());
+  if (move === 'reveal') box.className = 'closed';
+  const later = (ms, fn) => setTimeout(fn, ms);
+  // Moved (or shown) for `ms`, then as it was.
+  window.move = (ms) => {
+    if (move === 'jump') { box.className = 'away'; later(ms, () => { box.className = ''; }); }
+    if (move === 'slide') { box.className = 'slide away'; later(ms, () => { box.className = 'slide'; }); }
+    if (move === 'bounce') { box.className = 'bounce'; later(ms + 200, () => { box.className = ''; }); }
+    if (move === 'stay') box.classList.toggle('away');
+    if (move === 'reveal') { box.className = ''; later(ms, () => { box.className = 'closed'; }); }
+  };
+</script>
+</body>
+</html>

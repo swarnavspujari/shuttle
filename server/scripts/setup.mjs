@@ -21,7 +21,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { WRANGLER, confirmsRotation, isSignedOut, parseArgs, rotationWarnings, wranglerCommand } from './setup-lib.mjs';
-import { pickAccount, runSetup, runUpdate } from './setup-flow.mjs';
+import { pickAccount, runSetup, runUpdate, waitForHealth } from './setup-flow.mjs';
 import { diagnoseWrangler, formatProblem } from './setup-problems.mjs';
 
 const SERVER = fileURLToPath(new URL('..', import.meta.url));
@@ -135,21 +135,6 @@ async function copyDesign() {
     const child = spawn(process.execPath, [join(SERVER, 'scripts', 'sync-ui.mjs')], { stdio: 'inherit' });
     child.on('close', (code) => (code === 0 ? resolve(undefined) : reject(new Error('Copying the design files did not finish.'))));
   });
-}
-
-/** @param {string} url */
-async function waitForHealth(url) {
-  const until = Date.now() + 30_000;
-  while (Date.now() < until) {
-    try {
-      const res = await fetch(`${url}/api/health`, { cache: 'no-store' });
-      if (res.ok && (await res.json()).name === 'shuttle') return;
-    } catch {
-      // not up yet
-    }
-    await new Promise((r) => setTimeout(r, 1500));
-  }
-  throw new Error(`Your server at ${url} did not answer within 30 seconds. Try again in a minute.`);
 }
 
 async function main() {

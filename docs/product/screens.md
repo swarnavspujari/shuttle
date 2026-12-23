@@ -970,6 +970,17 @@ step sync and Copy for AI, and `/assets/{version}/player.js` the Shuttle player.
 ```
 - `<title>`: "{title}" (escaped). `<meta name="robots" content="noindex, nofollow">`.
 - `h1` title; meta line "{date} · {duration}" plus " · {n} steps" when a Pattern exists.
+- Summary (0.3.1, `server/src/viewer/summary.js`), under the header on a video and a steps-only page,
+  on screen and in print, from the stored Pattern; an empty line is left out, and no Pattern means no
+  block. "Goal" (unless it repeats the title), "Done when" (`expectedResult`), "Before you start" (the
+  preconditions, one line for each kind, then "Have ready: the {kind} for "{field}" (step {n})" from
+  `hiddenValues`, at most 6 named, never a value), "Start at" (`startUrl`, http and https only, opens in
+  a new tab; shortened on screen, with `http://` when it is not https, whole in the tooltip and in print; plain text when a part is hidden),
+  "Recorded" ("{date} · {browser} · {w} x {h} window · Shuttle {version}", muted; no size for 1280 x 720 at
+  ratio 1, which also stands for "not recorded"). Two columns from
+  1024 px on a video page; under 600 px the label and the value run on in one paragraph.
+- `<link rel="alternate">` to `/v/{slug}/ai.md` (`text/markdown`) and `/v/{slug}/pattern.json`, each when
+  the file is there, for an agent that reads only the HTML. Never on the password page.
 - `Button primary` "Copy for AI" (`agent.svg`): fetches `/v/{slug}/ai.md` (same address, so the
   password cookie applies) and copies it; toast "Copied for AI. Paste it into your AI." Without JS
   the button is a link to `/v/{slug}/ai.md` ("Open text for AI").
@@ -1015,10 +1026,20 @@ step sync and Copy for AI, and `/assets/{version}/player.js` the Shuttle player.
   and Download: calls `window.print()`. Before printing (this button or the browser's own Print:
   `beforeprint`) the step pictures that wait to be scrolled to load now and a hidden Steps tab shows;
   `afterprint` puts both back. Printout (`@media print`): light colors whatever the system theme; the
-  title, meta line, the Pattern's goal, every step (section heading, instruction, picture at most 110 mm
+  title, meta line, the summary, every step (section heading, instruction, picture at most 95 mm
   tall and as wide as the page, note, said, page address as text), no player, chapters, tabs, buttons,
   dialog (the transcript prints only on a page with no video); a step never splits across pages and a section heading stays with its step; at
   the end "Shared with Shuttle · {link}".
+- The printout's crop (JS, `zoomPlan` in viewer.js): beside each step's full picture (under it when the
+  element is wide) the same picture again, moved and scaled inside a box around `target.bbox`, so 12 px
+  page text prints at 7.9 pt. The full picture then shrinks to 240 to 300 px: it shows where on the page.
+  The scale is checked, not guessed: a picture's width does not say how wide its window was (it is cut to
+  1600 px, and Chrome keeps a zoom level for each site), so the page reads the picture on a canvas and
+  looks for the target ring (pattern-format.md 3.4) around `bbox` at step 1's window width, the picture's
+  own width, the zoom levels and common screen widths (`findPictureWidth`). At least two sides of the ring
+  must be there, and only one place may match. No crop when no ring is found (a very wide window on a dark
+  blue page can hide it), without a `bbox`, when it lies outside the picture or covers half of it, or when
+  the picture is readable as it is.
 
 ### 12.2 Steps-only page
 Same header ("{date} · {n} steps"), no player; the steps list is the main column at max 760 px;

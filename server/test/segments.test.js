@@ -185,3 +185,59 @@ test('narration: a steps-only video takes segments and the stitched transcript f
   assert.equal(info.hasTranscript, true);
   assert.equal(env.DB.get('SELECT status FROM videos WHERE id = ?', video.id).status, 'processing', 'still waits for its pattern');
 });
+
+/**
+ * Words as Whisper large v3 turbo gives them on Workers AI: a leading space starts a new word.
+ * @param {string} list `word@start-end` items (a leading `_` stands for the space).
+ */
+const wordsOf = (list) =>
+  list.trim().split(/\s+/).map((item) => {
+    const m = /** @type {RegExpExecArray} */ (/^(.+)@([\d.]+)-([\d.]+)$/.exec(item));
+    return { word: m[1].replace(/^_/, ' '), start: Number(m[2]), end: Number(m[3]) };
+  });
+/** @param {any[]} segments @returns {Promise<any>} */
+async function cuesFor(segments) {
+  const { env } = makeEnv();
+  const { video } = await createVideo(env);
+  env.AI.result = { ...env.AI.result, text: segments.map((s) => s.text).join('').trim(), segments };
+  const seg = await (await postSegment(env, video.id, 0, wav(), 'startMs=30000&durationMs=30000')).json();
+  // The shape a 0.2 or 0.3.0 extension reads: nothing else is added.
+  assert.deepEqual(Object.keys(seg), ['n', 'startMs', 'durationMs', 'language', 'text', 'cues']);
+  for (const c of seg.cues) assert.deepEqual(Object.keys(c), ['startMs', 'endMs', 'text']);
+  return seg.cues.map((/** @type {any} */ c) => [c.startMs, c.endMs, c.text]);
+}
+
+test('one Whisper segment with several sentences is split at pauses and sentence ends (a real answer)', async () => {
+  // Recorded from Workers AI: "Next" was spoken 3.3 s after "Falcon.", in one segment.
+  const words = wordsOf(`_Welcome.@0.24-0.96 _In@1.6-2.26 _this@2.26-2.46 _video@2.46-2.78 _I@2.78-3.04 _create@3.04-3.38
+    _a@3.38-3.54 _storage@3.54-3.9 _bucket@3.9-4.26 _called@4.26-4.7 _Blue@4.7-4.98 _Falcon.@4.98-5.44 _Next@8.71-9.37
+    _I@9.37-9.59 _open@9.59-9.91 _the@9.91-10.07 _settings@10.07-10.41 _to@10.41-10.67 _check@10.67-10.93 _the@10.93-11.11 _region.@11.11-11.41`);
+  const text = ' Welcome. In this video I create a storage bucket called Blue Falcon. Next I open the settings to check the region.';
+  assert.deepEqual(await cuesFor([{ start: 0.24, end: 11.41, text, words }]), [
+    [30240, 30960, 'Welcome.'],
+    [31600, 35440, 'In this video I create a storage bucket called Blue Falcon.'],
+    [38710, 41410, 'Next I open the settings to check the region.'],
+  ]);
+});
+
+test('a pause without punctuation splits; an address, a number or an abbreviation does not', async () => {
+  assert.deepEqual(await cuesFor([{ start: 0, end: 6, text: ' open the menu then wait', words: wordsOf('_open@0-0.4 _the@0.4-0.6 _menu@0.6-1 _then@3-3.4 _wait@3.4-4') }]), [
+    [30000, 31000, 'open the menu'],
+    [33000, 34000, 'then wait'],
+  ]);
+  const joined = ' Write to jane at example.com or ask Dr. Smith.';
+  assert.deepEqual(
+    await cuesFor([{ start: 0, end: 9, text: joined, words: wordsOf('_Write@0-1 _to@1-2 _jane@2-3 _at@3-4 _example@4-5 .com@5-6 _or@6-6.5 _ask@6.5-7 _Dr.@7-7.5 _Smith.@8-9') }]),
+    [[30000, 39000, joined.trim()]],
+  );
+});
+
+test('a segment without usable words stays one cue', async () => {
+  const s = { start: 1, end: 9, text: ' One. Two.' };
+  const whole = [[31000, 39000, 'One. Two.']];
+  assert.deepEqual(await cuesFor([s]), whole);
+  assert.deepEqual(await cuesFor([{ ...s, words: [] }]), whole);
+  assert.deepEqual(await cuesFor([{ ...s, words: [{ word: ' One.', start: 1 }, null] }]), whole);
+  assert.deepEqual(await cuesFor([{ ...s, words: wordsOf('_One.@5-6 _Two.@1-2') }]), whole);
+  assert.deepEqual(await cuesFor([{ ...s, words: wordsOf('_One.@1-2') }]), whole);
+});

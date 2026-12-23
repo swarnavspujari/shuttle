@@ -78,6 +78,7 @@
  * @property {number} runAfter epoch ms
  * @property {number} version
  * @property {{ code: string, message: string }|null} error
+ * @property {boolean} [first] Runs before the transcript parts.
  */
 
 /**
@@ -129,7 +130,8 @@
 /**
  * @typedef {Object} StepEvent Built in src/page/steps-core.js; values are already hidden there.
  * @property {'click'|'type'|'select'|'check'|'uncheck'|'press'|'navigate'} action
- * @property {number} atMs
+ * @property {number} atMs When it happened (epoch ms); `type`: when typing in the field began.
+ * @property {number} [doneAtMs] `type`: the last input in the field (epoch ms).
  * @property {{ url: string, title: string }} page
  * @property {{ url: string, selectors: SelectorCandidate[] }[]|null} frame
  * @property {TargetInfo|null} target
@@ -186,6 +188,8 @@
  * @property {string} [goal] What the video shows how to do, one line, written by the author on the
  *   Steps tab (the Pattern's `goal`; empty or missing means the title).
  * @property {number} createdAt
+ * @property {boolean} [withServer] A server was set up when the recording started, so it is sent by
+ *   itself, also after a crash. Missing: recorded by 0.3.0 or before (not known).
  * @property {'recording'|'recovered'|'ready'|'failed'} state `failed`: nothing could be saved
  *   (an empty or unreadable file); the review page says so and offers Delete.
  * @property {StopReason|null} stopReason
@@ -204,12 +208,15 @@
  * @property {{ origin: string, slug: string, link: string, liveUploadId: string|null,
  *   finalUploadId: string|null, sentEditsVersion: number, hasPassword: boolean,
  *   expiresAt: string|null, allowDownload: boolean, revoked: boolean,
- *   viewCount: number, partSize?: number,
+ *   viewCount: number, partSize?: number, sentSteps?: number, triedSteps?: number,
  *   hide?: { uploadId: string|null, minVersion: number }|null }|null} remote `partSize`: of the
  *   live upload, as the server answered (resuming it after Stop or a crash needs the same part
  *   size). `hide`: the link is hidden ("almost ready") because an edit removes a part the served
  *   copy still shows (T-15): `uploadId` is the upload opened with `hidePrevious` (null until one
  *   could be opened); only a final file of `editsVersion` >= `minVersion` may replace the copy.
+ *   `sentSteps`: steps of the last publish that finished. `triedSteps`: while a publish has not
+ *   finished, the highest step position that may have a picture on the server; 0 after one that
+ *   finished; missing on a link made before 0.3.1.
  * @property {{ wanted: boolean, done: number, total: number,
  *   state: 'none'|'running'|'limit'|'failed'|'done' }} transcript
  * @property {number} patternVersion
@@ -227,6 +234,10 @@
  * @property {string} videoId
  * @property {number} order
  * @property {string|null} shotFile
+ * @property {number} [doneMs] When it really happened (typing: the last input), on the clock of
+ *   `timestampMs`: trims and cuts are compared with it. Missing on steps recorded by 0.3.0 and before.
+ * @property {number} [shotMs] When its picture was taken, same clock (`pictureOf`).
+ * @property {number} [leftMs] `type` steps: when the field was left (or Enter pressed), same clock.
  * @property {boolean} [noPicture] True when the step was kept without a picture (its tab was not
  *   in front, or its blur could not be worked out in time).
  * @property {boolean} deleted Deleted in the review page and still inside its undo time; the row

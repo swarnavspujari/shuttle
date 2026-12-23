@@ -72,6 +72,16 @@ async function start(sessionId) {
     }, UNAVAILABLE_MS);
   };
 
+  // Listening before the camera opens: getUserMedia can wait for a permission prompt or a slow
+  // device for seconds, and a hide or show in that time (the pill, the keyboard) must not be lost.
+  onRecState((next) => {
+    if (!next || next.sessionId !== sessionId) return;
+    if (next.cameraHidden !== hidden) {
+      hidden = next.cameraHidden;
+      report();
+    }
+  });
+
   try {
     const deviceId = settings.cameraDeviceId;
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -83,14 +93,6 @@ async function start(sessionId) {
   } catch {
     lost();
   }
-
-  onRecState((next) => {
-    if (!next || next.sessionId !== sessionId) return;
-    if (next.cameraHidden !== hidden) {
-      hidden = next.cameraHidden;
-      report();
-    }
-  });
 }
 
 void sessionFromSw().then((sessionId) => {

@@ -73,10 +73,12 @@ test('viewer page content: meta line, player, captions track, tabs, steps, Copy 
   assert.match(text, /<footer class="v-foot n-caption n-muted">Shared with Shuttle<span class="v-print-only v-foot-link"> · [^<]*\/v\/[A-Za-z0-9_-]{22}<\/span><\/footer>/);
   assert.ok(!text.includes('/download'), 'no Download unless allowed');
   assert.match(text, /<meta name="robots" content="noindex, nofollow">/);
-  // Page addresses are text, never links (T-06).
-  assert.ok(!/<a [^>]*href="https:/.test(text));
+  // Page addresses are text, never links (T-06); the start address in the summary is the one link out.
+  const out = [...text.matchAll(/<a [^>]*href="(https?:[^"]*)"[^>]*>/g)];
+  assert.deepEqual(out.map((m) => m[1]), ['https://dash.cloudflare.com/login']);
+  assert.ok(out[0][0].includes('rel="noopener noreferrer"'));
   // Only same-origin resources (no third-party requests).
-  for (const m of text.matchAll(/(?:src|href)="([^"]+)"/g)) assert.ok(m[1].startsWith('/'), m[1]);
+  for (const m of text.matchAll(/(?:src|href)="([^"]+)"/g)) assert.ok(m[1].startsWith('/') || m[1] === out[0][1], m[1]);
 });
 
 test('T-01 the viewer HTML contains no video id (only the slug)', async () => {

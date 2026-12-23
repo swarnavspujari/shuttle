@@ -205,7 +205,7 @@ function linkOf(item) {
 /** @param {Item} item */
 function sendInfo(item) {
   const v = item.local;
-  return sending.sendState({ hasServer, recording: v?.state === 'recording', failed: v?.state === 'failed', hasRemote: !!v?.remote, jobs: item.jobs });
+  return sending.sendState({ hasServer, recording: v?.state === 'recording', failed: v?.state === 'failed', hasRemote: !!v?.remote, ready: !!v && sending.linkReady(v, item.jobs), jobs: item.jobs });
 }
 
 /** @param {Item} item @returns {string} */

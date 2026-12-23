@@ -27,33 +27,50 @@ const SOP_MS = 60_000;
 
 const MB = 1_000_000;
 
+/** The steps the SOP must store, each with a picture. */
+const STEPS = [
+  'type Full name',
+  'type Work email',
+  'check I agree to the terms of service',
+  'click Continue',
+  'navigate Your team',
+  'type Company',
+  'type What will you use it for?',
+  'click Review',
+  'navigate Review',
+  'click Confirm',
+];
+
 /**
- * Plays the SOP in `page`: eight actions, one every few seconds, over about a minute.
+ * Plays the SOP in `page` at the pace of a person: eight actions, one every few seconds, over about
+ * a minute, and the mouse button held for 90 ms. A click of 0 ms opens the next page (this server
+ * answers at once) while Chrome still takes the picture, which is then refused, as it should be.
  * @param {import('@playwright/test').Page} page On `/fixture/sop-1.html`.
  * @param {string} origin
  */
 async function playSop(page, origin) {
+  const click = (/** @type {string} */ selector) => page.locator(selector).click({ delay: 90 });
   const type = async (/** @type {string} */ selector, /** @type {string} */ text) => {
-    await page.locator(selector).click();
+    await click(selector);
     await page.keyboard.type(text, { delay: 45 });
   };
   await type('#name', 'Maya Chen');
   await delay(6000);
   await type('#email', 'maya.chen@example.com');
   await delay(6000);
-  await page.locator('#terms').click();
+  await click('#terms');
   await delay(5000);
-  await page.locator('#continue').click();
+  await click('#continue');
   await page.waitForURL(`${origin}/fixture/sop-2.html`);
   await delay(8000);
   await type('#company', 'Northwind Traders');
   await delay(6000);
   await type('#notes', 'Weekly reports for the sales team');
   await delay(7000);
-  await page.locator('#review').click();
+  await click('#review');
   await page.waitForURL(`${origin}/fixture/sop-3.html`);
   await delay(8000);
-  await page.locator('#confirm').click();
+  await click('#confirm');
   await delay(3000);
 }
 
@@ -93,18 +110,15 @@ async function runSop(kind, browserArgs) {
     await waitForRec(popup, (r) => r === null, 'idle');
 
     const rec = await videoRecord(popup, videoId);
-    const stepCount = await popup.evaluate(async (id) => (await (await import(chrome.runtime.getURL('src/store/db.js'))).getSteps(id)).length, videoId);
+    const stored = /** @type {Record<string, any>[]} */ (await popup.evaluate(async (id) => (await import(chrome.runtime.getURL('src/store/db.js'))).getSteps(id), videoId));
     const openJobs = () =>
       popup.evaluate(async () => {
         const jobs = await (await import(chrome.runtime.getURL('src/store/db.js'))).listJobs();
         return jobs.filter((/** @type {{ state: string }} */ j) => j.state !== 'done' && j.state !== 'failed').length;
       });
-    // Pages ask for the jobs to run (publish, the final copy) when they open; do the same.
-    let polls = 0;
     let lastJobs = '';
     await pollUntil(
       async () => {
-        if (polls++ % 3 === 0) await ask(popup, 'sw', 'sw/kick', { videoId });
         const v = server.videos.get(videoId);
         const complete = kind === 'video' ? Boolean(v?.media) : Boolean(v?.files.has('pattern.json') && v.files.has('transcript.json'));
         lastJobs = await popup.evaluate(async () => JSON.stringify((await (await import(chrome.runtime.getURL('src/store/db.js'))).listJobs()).map((/** @type {any} */ j) => [j.type, j.state, j.error?.code])));
@@ -127,7 +141,8 @@ async function runSop(kind, browserArgs) {
     return {
       kind,
       durationMs: /** @type {number} */ (rec?.durationMs ?? 0),
-      stepCount,
+      stepCount: stored.length,
+      steps: stored.map((s) => `${s['action']} ${s['target']?.name ?? s['page'].title}${s['shotFile'] ? '' : ' (no picture)'}`),
       mediaBytes,
       filesBytes,
       fileNames: [...v.files.keys()],
@@ -166,7 +181,9 @@ test('SOP size: one scripted minute as video and as steps with narration, bytes 
   // Steps with narration keep no media, but a Pattern, its pictures and the transcript.
   expect(steps.mediaBytes).toBe(0);
   expect(steps.fileNames).toEqual(expect.arrayContaining(['pattern.json', 'transcript.json', 'captions.vtt']));
-  expect(steps.fileNames.filter((n) => n.startsWith('steps/')).length).toBeGreaterThanOrEqual(4);
+  expect(steps.steps).toEqual(STEPS);
+  // The two page changes are part of the click before them in the Pattern: eight pictures are sent.
+  expect(steps.fileNames.filter((n) => n.startsWith('steps/')).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `steps/step-0${n}.webp`));
   expect(steps.segments).toBeGreaterThanOrEqual(2);
   expect(video.mediaBytes).toBeGreaterThan(0);
   expect(steps.durationMs).toBeGreaterThan(55_000);

@@ -27,6 +27,53 @@ export class AiFailedError extends Error {
  * @typedef {{ language: string, text: string, segments: { start: number, end: number, text: string }[] }} AiTranscript
  */
 
+/** A silence this long always starts a new cue. */
+const PAUSE_S = 1;
+/** After the end of a sentence a shorter silence is enough, or none once the cue is this long. */
+const SENTENCE_PAUSE_S = 0.3;
+const LONG_CUE_S = 5;
+const SENTENCE_END = /[.!?\u2026\u3002\uff01\uff1f]["'\u201d\u2019)\]]*$/;
+const ABBREVIATION = /(?:^|\s)(?:[A-Za-z]|Mr|Mrs|Ms|Dr|St|No|vs|etc|e\.g|i\.e)\.$/;
+
+/** @param {string} s */
+const squash = (s) => s.replace(/\s+/g, '');
+
+/**
+ * Whisper sometimes gives one segment for several sentences, seconds of silence included. Its word
+ * times (`segments[].words`) say where to split it: at a pause, and at the end of a sentence.
+ * A segment without usable words (missing, bad times, or not the segment's text) stays whole.
+ * @param {{ start: number, end: number, text: string, words?: unknown }} s
+ * @returns {{ start: number, end: number, text: string }[]}
+ */
+function splitSegment(s) {
+  const whole = [{ start: s.start, end: s.end, text: s.text }];
+  const words = /** @type {{ word: string, start: number, end: number }[]} */ (Array.isArray(s.words) ? s.words : []);
+  let last = 0;
+  for (const w of words) {
+    if (!w || typeof w.word !== 'string' || !(w.start >= last) || !(w.end >= w.start)) return whole;
+    last = w.start;
+  }
+  if (squash(words.map((w) => w.word).join('')) !== squash(s.text)) return whole;
+  const parts = [];
+  /** @type {{ start: number, end: number, text: string }|null} */
+  let part = null;
+  for (const w of words) {
+    if (part) {
+      const gap = w.start - part.end;
+      const ended = SENTENCE_END.test(part.text) && !ABBREVIATION.test(part.text) && /^\s/.test(w.word);
+      if (gap >= PAUSE_S || (ended && (gap >= SENTENCE_PAUSE_S || part.end - part.start >= LONG_CUE_S))) part = null;
+    }
+    if (part) {
+      part.text += w.word;
+      part.end = w.end;
+    } else {
+      part = { start: w.start, end: w.end, text: w.word };
+      parts.push(part);
+    }
+  }
+  return parts;
+}
+
 /**
  * @param {import('./types.js').Ai|undefined} ai the AI binding
  * @param {Uint8Array} wav 16 kHz mono PCM WAV
@@ -46,7 +93,7 @@ export async function transcribe(ai, wav) {
   const segments = Array.isArray(out.segments)
     ? out.segments
         .filter((s) => s && typeof s.start === 'number' && typeof s.end === 'number' && typeof s.text === 'string')
-        .map((s) => ({ start: s.start, end: s.end, text: s.text }))
+        .flatMap(splitSegment)
     : [];
   const info = out.transcription_info;
   const language = info && typeof info.language === 'string' ? info.language.slice(0, 16) : 'en';

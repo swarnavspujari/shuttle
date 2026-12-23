@@ -53,3 +53,29 @@ test('review D: a 30 000-element page with labelled fields is scanned within the
   expect(result.describeMs).toBeLessThan(3000);
   expect(result.bigComplete).toBe(false);
 });
+
+test('more private fields than a picture can have blurred (500): the scan says it is not complete', async ({ context }) => {
+  const page = await context.newPage();
+  const core = await readFile(CORE, 'utf8');
+  await page.route('http://perf.test/**', (route) =>
+    route.request().url().endsWith('/steps-core.js')
+      ? route.fulfill({ contentType: 'text/javascript', body: core })
+      : route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="font-size: 0"></body>' }),
+  );
+  await page.goto('http://perf.test/');
+  const result = await page.evaluate(async () => {
+    const m = /** @type {typeof import('../src/page/steps-core.js')} */ (await import(/* @vite-ignore */ `${location.origin}/steps-core.js`));
+    const add = (/** @type {number} */ n) => {
+      for (let i = 0; i < n; i += 1) {
+        const el = document.createElement('input');
+        el.type = 'password';
+        el.style.cssText = 'width: 10px; height: 10px; padding: 0; border: 0';
+        document.body.append(el);
+      }
+      const { complete, rects } = m.topRects(5000);
+      return { complete, rects: rects.length };
+    };
+    return [add(500), add(1)];
+  });
+  expect(result).toEqual([{ complete: true, rects: 500 }, { complete: false, rects: 500 }]);
+});

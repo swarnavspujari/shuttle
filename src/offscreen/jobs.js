@@ -37,6 +37,10 @@ const PRIORITY = /** @type {Record<JobType, number>} */ ({
   publish: 7,
   patch: 8,
 });
+/** `first`: before the transcript parts. */
+const FIRST = 2.5;
+/** @param {Job} job @returns {number} */
+const priorityOf = (job) => (job.first ? FIRST : (PRIORITY[job.type] ?? 9));
 
 /** @type {Set<string>} */
 const WAIT_CODES = new Set([
@@ -157,7 +161,7 @@ export function createJobQueue(deps) {
       const t = now();
       const ready = all
         .filter((j) => runnable(j, t) && !blocked(j, all))
-        .sort((a, b) => (PRIORITY[a.type] ?? 9) - (PRIORITY[b.type] ?? 9) || a.runAfter - b.runAfter);
+        .sort((a, b) => priorityOf(a) - priorityOf(b) || a.runAfter - b.runAfter);
       const job = ready[0];
       if (!job) {
         report(all);
@@ -232,9 +236,11 @@ export function createJobQueue(deps) {
      * @param {string} videoId
      * @param {JobType} type
      * @param {number} [n] Segment number for `transcribe`.
+     * @param {{ first?: boolean }} [o] `first`: run it before the transcript parts (the steps of
+     *   a capture make its link work; the transcript follows).
      * @returns {Promise<Job>}
      */
-    async queue(videoId, type, n) {
+    async queue(videoId, type, n, { first = false } = {}) {
       const id = type === 'transcribe' ? `${videoId}:transcribe:${n}` : `${videoId}:${type}`;
       const job = await deps.store.queueJob({
         id,
@@ -245,6 +251,7 @@ export function createJobQueue(deps) {
         runAfter: now(),
         version: 0,
         error: null,
+        ...(first ? { first } : {}),
       });
       void drain();
       return job;

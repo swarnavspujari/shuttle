@@ -1,7 +1,7 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sendProblem, sendState } from '../../../src/lib/send-state.js';
+import { linkReady, sendProblem, sendState } from '../../../src/lib/send-state.js';
 
 /** @typedef {import('../../../src/shared/types.js').Job} Job */
 
@@ -94,4 +94,35 @@ test('every problem says what happened and offers what helps', () => {
     assert.ok(text.endsWith('.'), text);
     assert.doesNotMatch(text, /error|invalid|failed to|upload|token|worker|bucket/i, text);
   }
+});
+
+test('a link that does not work yet is never "sent"', () => {
+  const remote = { ...base, hasRemote: true, ready: false };
+  for (const type of /** @type {const} */ (['publish', 'finish-live'])) {
+    assert.equal(sendState({ ...remote, jobs: [job(type, 'pending')] }).state, 'sending');
+    assert.equal(sendState({ ...remote, jobs: [job(type, 'running')] }).state, 'sending');
+    assert.deepEqual(sendState({ ...remote, jobs: [job(type, 'pending', 'E_SERVER_UNREACHABLE')] }), { state: 'waiting', code: 'E_SERVER_UNREACHABLE', cancellable: false });
+    assert.deepEqual(sendState({ ...remote, jobs: [job(type, 'failed', 'E_SERVER_REJECTED')] }), { state: 'failed', code: 'E_SERVER_REJECTED', cancellable: false });
+  }
+  // Nothing sends it (a capture without steps): no claim at all.
+  assert.equal(sendState({ ...remote, jobs: [job('publish', 'done')] }).state, 'none');
+});
+
+test('linkReady: a steps link works once its steps are there, a video link once its file is', () => {
+  const remote = { link: 'x' };
+  assert.equal(linkReady({ kind: 'steps', remote: null }, []), false);
+  assert.equal(linkReady({ kind: 'steps', remote, sentPatternVersion: 0 }, []), false);
+  assert.equal(linkReady({ kind: 'steps', remote: { ...remote, sentSteps: 0 }, sentPatternVersion: 1 }, []), false);
+  assert.equal(linkReady({ kind: 'steps', remote: { ...remote, sentSteps: 2 }, sentPatternVersion: 1 }, [job('publish', 'pending')]), true);
+  // Sent by a version that did not count the steps.
+  assert.equal(linkReady({ kind: 'steps', remote, sentPatternVersion: 3 }, []), true);
+  assert.equal(linkReady({ kind: 'video', remote }, [job('finish-live', 'running')]), false);
+  assert.equal(linkReady({ kind: 'video', remote }, [job('finish-live', 'done'), job('publish', 'pending')]), true);
+  assert.equal(linkReady({ kind: 'video', remote }, []), true);
+});
+
+test('linkReady: a final file that was sent makes the link work, also when the live copy was refused', () => {
+  const jobs = [job('finish-live', 'failed', 'E_SERVER_REJECTED'), job('send-final', 'done')];
+  assert.equal(linkReady({ kind: 'video', remote: { sentEditsVersion: 0 } }, jobs), true);
+  assert.equal(linkReady({ kind: 'video', remote: { sentEditsVersion: -1 } }, jobs), false);
 });

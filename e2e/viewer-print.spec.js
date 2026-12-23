@@ -47,6 +47,8 @@ async function twelveSteps(title) {
     instruction: `Step ${i + 1}: do the thing number ${i + 1} on the page.`,
     screenshot: `steps/step-${String(i + 1).padStart(2, '0')}.webp`,
     page: { ...proto.page, url: `https://dash.example.com/page/${i + 1}` },
+    // Steps 7 and 12 have no element, so no crop beside their picture.
+    ...(i === 6 || i === 11 ? { target: null } : {}),
     ...(i % 4 === 0 ? { section: `Part ${i / 4 + 1}: ${['Sign in', 'Set up', 'Check'][i / 4]}` } : {}),
     ...(i % 3 === 1 ? { note: `Careful with step ${i + 1}. It cannot be undone.` } : {}),
     ...(i % 2 === 0 ? { said: `At this point I click the button for step ${i + 1}.` } : {}),
@@ -55,27 +57,41 @@ async function twelveSteps(title) {
 }
 
 /**
- * Real WebP pictures (a canvas in the browser makes them): 1440x900, and step 7 is a tall 900x2600.
+ * Step pictures made by the extension's own code (src/offscreen/step-images.js: ring, scale, WebP) from a
+ * drawn page: a 1440x900 window, but step 3 is a site at 80% zoom (1800x1125 CSS px in the same window,
+ * stored 1280 wide) and step 7 is a tall 900x2600.
  * @returns {Promise<Buffer[]>}
  */
 async function makePictures() {
   const page = await browser.newPage();
-  await page.goto('about:blank');
+  await page.route('http://localhost/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html>' });
+    return route.fulfill({ contentType: 'text/javascript', body: await readFile(new URL(`..${path}`, import.meta.url)) });
+  });
+  await page.goto('http://localhost/');
   const b64 = await page.evaluate(async () => {
+    const { makeStepImage } = await import(String('/src/offscreen/step-images.js'));
     const out = [];
     for (let i = 0; i < 12; i++) {
       const tall = i === 6;
+      const viewport = i === 2 ? { width: 1800, height: 1125 } : tall ? { width: 900, height: 2600 } : { width: 1440, height: 900 };
       const c = document.createElement('canvas');
       c.width = tall ? 900 : 1440;
       c.height = tall ? 2600 : 900;
       const g = /** @type {CanvasRenderingContext2D} */ (c.getContext('2d'));
+      g.scale(c.width / viewport.width, c.width / viewport.width);
       g.fillStyle = `hsl(${i * 30} 60% 80%)`;
-      g.fillRect(0, 0, c.width, c.height);
+      g.fillRect(0, 0, viewport.width, viewport.height);
       g.fillStyle = '#000';
       g.font = '96px sans-serif';
       g.fillText(`Step ${i + 1}`, 60, 160);
-      const blob = await new Promise((r) => c.toBlob(r, 'image/webp', 0.6));
-      const buf = new Uint8Array(await /** @type {Blob} */ (blob).arrayBuffer());
+      // The element of the step, where the Pattern's bbox says it is.
+      g.fillStyle = '#f00';
+      g.fillRect(520, 312, 400, 40);
+      const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+      const ring = i === 6 || i === 11 ? null : { x: 520, y: 312, width: 400, height: 40 };
+      const buf = new Uint8Array(await (await makeStepImage(png, { privateRects: [], ring, viewport })).arrayBuffer());
       let s = '';
       for (const b of buf) s += String.fromCharCode(b);
       out.push(btoa(s));
@@ -152,7 +168,8 @@ const measure = (page) =>
       notesShown: [...document.querySelectorAll('.v-step-note')].filter(shown).length,
       saidShown: [...document.querySelectorAll('.v-step-said')].filter(shown).length,
       urlsShown: [...document.querySelectorAll('.v-step-page')].filter(shown).length,
-      picturesShown: [...document.querySelectorAll('.n-step img')].filter(shown).length,
+      picturesShown: [...document.querySelectorAll('.v-shot > img')].filter(shown).length,
+      summary: [...document.querySelectorAll('.v-sum dt')].filter(shown).map((e) => e.textContent),
       goalShown: shown(/** @type {Element} */ (document.querySelector('.v-goal'))),
       linkShown: shown(/** @type {Element} */ (document.querySelector('.v-foot-link'))),
       titleShown: shown(/** @type {Element} */ (document.querySelector('.v-title'))),
@@ -180,6 +197,7 @@ for (const [name, get] of /** @type {const} */ ([['video link', () => video], ['
     expect(Math.max(r, g, b)).toBeLessThan(80); // dark text
     expect(m.titleShown).toBe(true);
     expect(m.goalShown).toBe(true);
+    expect(m.summary).toEqual(['Goal', 'Done when', 'Before you start', 'Start at', 'Recorded']);
     expect(m.linkShown).toBe(true);
     expect(m.stepsShown).toBe(12);
     expect(m.sectionsShown).toEqual(['Part 1: Sign in', 'Part 2: Set up', 'Part 3: Check']);
@@ -198,7 +216,7 @@ for (const [name, get] of /** @type {const} */ ([['video link', () => video], ['
 test('print: a step is never taller than a page, pictures fit the width and stay under the height cap', async () => {
   const { context, page } = await printPage(stepsOnly.link, 'light');
   const m = await measure(page);
-  const cap = (110 / 25.4) * 96; // 110 mm in CSS px
+  const cap = (95 / 25.4) * 96; // 95 mm in CSS px
   for (const [i, s] of m.stepBoxes.entries()) {
     expect(s.height, `step ${i + 1} fits a page`).toBeLessThanOrEqual(PAPER.height);
     expect(s.imgWidth, `picture ${i + 1} within the page`).toBeLessThanOrEqual(PAPER.width);
@@ -209,6 +227,74 @@ test('print: a step is never taller than a page, pictures fit the width and stay
   expect(tall.imgHeight).toBeGreaterThan(cap - 2);
   expect(Math.abs(tall.imgWidth / tall.imgHeight - 900 / 2600)).toBeLessThan(0.01);
   await context.close();
+});
+
+test('print: a crop beside the picture shows the element from the same picture, with 12 px page text at 7 pt or more', async () => {
+  const { context, page, problems } = await printPage(stepsOnly.link, 'dark');
+  const crops = await page.evaluate(() =>
+    [...document.querySelectorAll('.n-step')].map((s, i) => {
+      const box = s.querySelector('.v-zoom');
+      const copy = box?.querySelector('img');
+      const full = /** @type {HTMLImageElement} */ (s.querySelector('.v-shot > img'));
+      if (!box || !copy) return null;
+      const [b, c, f] = [box, copy, full].map((e) => e.getBoundingClientRect());
+      const k = c.width / (i === 2 ? 1800 : 1440); // printed px per page px
+      return {
+        same: copy.src === full.src,
+        pt: 12 * k * 0.75,
+        element: { left: c.left + 520 * k - b.left, right: b.right - (c.left + 920 * k), top: c.top + 312 * k - b.top, bottom: b.bottom - (c.top + 352 * k) },
+        beside: b.left >= f.right && Math.abs(b.top - f.top) < 1,
+        inStep: b.right <= s.getBoundingClientRect().right,
+      };
+    }),
+  );
+  expect(crops.map((c) => c !== null)).toEqual(Array.from({ length: 12 }, (_, i) => i !== 6 && i !== 11));
+  for (const c of crops) {
+    if (!c) continue;
+    expect(c.same).toBe(true);
+    expect(c.pt).toBeGreaterThanOrEqual(7);
+    expect(Math.min(...Object.values(c.element)), 'the whole element is in the crop').toBeGreaterThan(8);
+    expect(c.beside && c.inStep).toBe(true);
+  }
+  // What is painted, also for the picture at another scale (step 3): red in the middle of the crop, the page above it.
+  const probe = await browser.newPage();
+  for (const n of [1, 3]) {
+    const png = (await page.locator(`#step-${n} .v-zoom`).screenshot()).toString('base64');
+    const [middle, start, above] = await probe.evaluate(async (data) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${data}`;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const g = /** @type {CanvasRenderingContext2D} */ (c.getContext('2d'));
+      g.drawImage(img, 0, 0);
+      return [[img.width / 2, img.height / 2], [30, img.height / 2], [img.width / 2, 12]].map(([x, y]) => [...g.getImageData(x, y, 1, 1).data]);
+    }, png);
+    for (const red of [middle, start]) {
+      expect(red[0]).toBeGreaterThan(200);
+      expect(red[1]).toBeLessThan(60);
+    }
+    expect(above[1]).toBeGreaterThan(120);
+  }
+  await probe.close();
+  expect(problems).toEqual([]);
+  await context.close();
+});
+
+test('the summary leaves the video in view on a laptop and a phone, and the start link is safe', async () => {
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await page.goto(video.link);
+    await expect(page.getByRole('region', { name: 'Summary' })).toBeVisible();
+    const link = page.getByRole('link', { name: /^dash\.cloudflare\.com\/login/ });
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    const top = await page.locator('[data-player]').evaluate((e) => e.getBoundingClientRect().top);
+    expect(top).toBeLessThan(viewport.height * 0.65);
+    await expect(page.locator('.v-zoom')).toHaveCount(0);
+    await context.close();
+  }
 });
 
 /** Pages in a PDF made by Chromium: its page objects are written as plain `/Type /Page` entries. @param {Buffer} pdf */
@@ -271,6 +357,7 @@ test('the Print button loads the pictures and shows the steps first, then puts t
     window.print = () => {
       /** @type {any} */ (window).printed = {
         eager: [...document.querySelectorAll('[data-steps] img')].filter((i) => /** @type {HTMLImageElement} */ (i).loading === 'eager').length,
+        crops: document.querySelectorAll('.v-zoom').length,
         loaded: [...document.images].filter((i) => i.complete && i.naturalWidth > 0 && i.closest('[data-steps]')).length,
         stepsHidden: /** @type {HTMLElement} */ (document.getElementById('panel-steps')).hidden,
       };
@@ -282,10 +369,11 @@ test('the Print button loads the pictures and shows the steps first, then puts t
   await expect(button).toBeVisible();
   await button.click();
   await page.waitForFunction(() => /** @type {any} */ (window).printed !== null);
-  expect(await page.evaluate(() => /** @type {any} */ (window).printed)).toEqual({ eager: 12, loaded: 12, stepsHidden: false });
+  expect(await page.evaluate(() => /** @type {any} */ (window).printed)).toEqual({ eager: 12, crops: 10, loaded: 22, stepsHidden: false });
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await expect(page.locator('#panel-steps')).toBeHidden();
   expect(await page.evaluate(() => [...document.querySelectorAll('[data-steps] img')].every((i) => /** @type {HTMLImageElement} */ (i).loading === 'lazy'))).toBe(true);
+  expect(await page.locator('.v-zoom, .has-zoom').count()).toBe(0);
   await context.close();
 });
 

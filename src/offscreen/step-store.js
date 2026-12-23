@@ -10,6 +10,7 @@
 
 import { MAX_STEPS } from '../shared/constants.js';
 import { newStepId } from '../shared/lib.js';
+import { stepTimes } from '../shared/state.js';
 import { mergeSteps, writeInstruction } from '../lib/instructions.js';
 import { cleanUrl, recheckStepEvent, urlPattern } from '../lib/redact.js';
 import { candidateLeaks, rankSelectors } from '../lib/selectors.js';
@@ -24,11 +25,11 @@ import * as session from './session.js';
 /**
  * The last tab capture, already blurred with its own rectangles, for events that reuse it
  * (captures are at most 2 a second). The raw capture is never kept.
- * @type {{ sessionId: string, image: ImageBitmap, viewport: { width: number, height: number } }|null}
+ * @type {{ sessionId: string, image: ImageBitmap, viewport: { width: number, height: number }, atMs: number }|null}
  */
 let lastShot = null;
 
-/** @param {{ sessionId: string, image: ImageBitmap, viewport: { width: number, height: number } }|null} next */
+/** @param {{ sessionId: string, image: ImageBitmap, viewport: { width: number, height: number }, atMs: number }|null} next */
 function setLastShot(next) {
   lastShot?.image.close();
   lastShot = next;
@@ -56,7 +57,7 @@ function pageInfo(page) {
  * @typedef {{ sessionId: string, event: StepEvent, screenshot: string|null, reuseLast: boolean,
  *   shotRects: { x: number, y: number, width: number, height: number }[]|null,
  *   shotViewport: { width: number, height: number, devicePixelRatio: number }|null,
- *   noPicture: boolean }} StepAdd
+ *   shotAt: number|null, noPicture: boolean }} StepAdd
  */
 
 /**
@@ -78,7 +79,7 @@ let queue = Promise.resolve();
  * @returns {Promise<{ index: number }>}
  */
 async function storeStep(msg) {
-  const ctx = session.stepContext(msg.sessionId);
+  const ctx = session.stepContext(msg.sessionId, msg.event.atMs);
   if (!ctx) {
     setLastShot(null);
     return { index: -1 };
@@ -90,7 +91,7 @@ async function storeStep(msg) {
   if (msg.screenshot && msg.shotRects && msg.shotViewport) {
     try {
       const image = await blurCapture(pngOf(msg.screenshot), { privateRects: msg.shotRects, viewport: msg.shotViewport });
-      setLastShot({ sessionId: msg.sessionId, image, viewport: msg.shotViewport });
+      setLastShot({ sessionId: msg.sessionId, image, viewport: msg.shotViewport, atMs: Math.min(Math.max(0, Math.round(ctx.activeAt(msg.shotAt ?? event.atMs))), Math.round(ctx.activeMs)) });
     } catch {
       setLastShot(null);
     }
@@ -110,13 +111,17 @@ async function storeStep(msg) {
     ? { ...event.target, selectors: rankSelectors(event.target.candidates, o) }
     : null;
   if (target) delete /** @type {Record<string, unknown>} */ (target)['candidates'];
+  const times = stepTimes(
+    { typed: event.action === 'type', atMs: event.atMs, doneAtMs: event.doneAtMs },
+    { nowMs: Math.max(0, Math.round(ctx.activeMs)), prevMs: Number(/** @type {any} */ (steps.at(-1))?.timestampMs ?? 0), activeAt: ctx.activeAt },
+  );
   /** @type {Record<string, any>} */
   const step = {
     id: newStepId(crypto.getRandomValues(new Uint8Array(8))),
     videoId,
     order: (steps.at(-1)?.order ?? 0) + 1,
     action: event.action,
-    timestampMs: Math.max(0, Math.round(ctx.activeMs)),
+    ...times,
     videoMs: null,
     page: pageInfo(event.page),
     frame: event.frame
@@ -153,6 +158,7 @@ async function storeStep(msg) {
     }
   }
   step['shotFile'] = shotFile;
+  if (shotFile && shot) step['shotMs'] = shot.atMs;
   // Shown as "No picture" in the review page.
   step['noPicture'] = shotFile === null;
 
@@ -164,8 +170,11 @@ async function storeStep(msg) {
     const last = /** @type {Record<string, any>|undefined} */ (merged.at(-1));
     if (last) {
       if (shotFile && last['id'] !== step['id']) {
-        if (last['shotFile']) await opfs.deleteFile(videoId, `steps/${last['shotFile']}`).catch(() => undefined);
+        // The picture of the step before. The merged step may name the new one already (typing twice).
+        const old = /** @type {Record<string, any>|undefined} */ (steps.at(-1))?.['shotFile'];
+        if (old && old !== shotFile) await opfs.deleteFile(videoId, `steps/${old}`).catch(() => undefined);
         last['shotFile'] = shotFile;
+        last['shotMs'] = step['shotMs'];
         last['noPicture'] = false;
       } else if (shotFile && last['id'] !== step['id']) {
         await opfs.deleteFile(videoId, `steps/${shotFile}`).catch(() => undefined);

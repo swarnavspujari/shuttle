@@ -331,6 +331,7 @@ export async function queueJob(job) {
     if (current && current.state !== 'done' && current.state !== 'failed') {
       next = { ...current, version: current.version + 1, runAfter: Math.min(current.runAfter, job.runAfter) };
       if (next.state === 'waiting') next.state = 'pending';
+      if (job.first) next.first = true;
     } else {
       next = job;
     }

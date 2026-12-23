@@ -101,6 +101,19 @@ function stepLines(step, filesBase) {
 }
 
 /**
+ * @param {Pattern} p
+ * @param {{ width: number, height: number }} viewport
+ * @returns {string} "Chrome 131, 1440 x 900 window, Shuttle 0.3.0": what a bug report needs, without the parts not known.
+ */
+function recordedInText(p, viewport) {
+  const browser = cleanLine(p.recordedWith?.browser, 60);
+  const version = cleanLine(p.recordedWith?.version, 20);
+  // buildPattern writes 1280 x 720 at 1 when no window size was recorded, so that size is not stated.
+  const unknown = p.viewport.width === 1280 && p.viewport.height === 720 && p.viewport.devicePixelRatio === 1;
+  return [browser, unknown ? '' : `${Math.round(viewport.width)} x ${Math.round(viewport.height)} window`, version && `Shuttle ${version}`].filter(Boolean).join(', ');
+}
+
+/**
  * Renders the text that "Copy for AI" puts on the clipboard.
  * @param {Pattern|null} p The Pattern, or null for a video without steps.
  * @param {{ title: string, createdAt: string|number, durationMs: number, transcript: Transcript|null,
@@ -133,6 +146,8 @@ export function renderAiText(p, o) {
     if (p.goal) facts.push(`Goal: ${t(p.goal, 300)}`);
     if (p.startUrl) facts.push(`Start at: ${t(p.startUrl)}`);
     if (p.expectedResult) facts.push(`Done when: ${t(p.expectedResult, 300)}`);
+    const recordedIn = recordedInText(p, o.viewport ?? p.viewport);
+    if (recordedIn) facts.push(`Recorded in: ${recordedIn}`);
     if (link && locked) facts.push(`Video: ${link} (needs a password; it is for the user to watch)`);
     else if (link) facts.push(`Video: ${link}`, `Machine-readable steps: ${link}/pattern.json`);
     if (facts.length > 0) sections.push(facts);

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Framed form</title>
+<style>
+  body { margin: 0; font: 16px system-ui, sans-serif; height: 700px; background: rgb(240, 200, 80); }
+  button { margin: 20px; font: inherit; }
+  #outer { position: absolute; left: 260px; top: 160px; }
+  iframe { display: block; width: 640px; height: 360px; border: 0; }
+</style>
+</head>
+<body>
+<button id="plain" type="button">Refresh</button>
+<div id="outer"><iframe id="frame" title="Form"></iframe></div>
+<script>
+  // ?frame=…, ?outer=…: a style on the same-site frame, or on the element around it.
+  const params = new URLSearchParams(location.search);
+  const frame = document.getElementById('frame');
+  frame.style.cssText = params.get('frame') ?? '';
+  document.getElementById('outer').style.cssText = params.get('outer') ?? '';
+  // The private field: stripes (narrower than a block of the blur, also enlarged), so a picture where it is not blurred is easy to tell.
+  frame.srcdoc = '<body style="margin: 0; background: rgb(240, 200, 80)"><input type="password" value="hunter22secret" style="position: absolute; left: 30px; top: 40px; width: 320px; height: 48px; border: 0; color: transparent; background: repeating-linear-gradient(90deg, #f0f 0 8px, #0f0 8px 16px)">';
+</script>
+</body>
+</html>

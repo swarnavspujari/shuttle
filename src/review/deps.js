@@ -94,6 +94,9 @@ import * as clipboardModule from '../ui/clipboard.js';
  * @property {(index: number) => string} screenshotName
  * @property {(video: VideoRecord, steps: StepRecord[]) => StepRecord[]} patternSteps The steps of
  *   the Pattern in order (position i is step i + 1 and its picture).
+ * @property {(video: VideoRecord, steps: StepRecord[]) => StepRecord[]} keptSteps The steps outside the trimmed and cut parts.
+ * @property {(video: VideoRecord, step: StepRecord) => string|null} pictureOf The step's picture, unless its moment was cut.
+ * @property {(step: StepRecord, edits: Edits, durationMs: number) => number|null} stepVideoMs A kept step's time in the edited video.
  */
 /**
  * @typedef {Object} Api Contracts 16.7 (the calls these pages make).
@@ -160,7 +163,7 @@ export const aiText = aiTextModule;
 export const instructions = instructionsModule;
 /** @type {{ peaksToPath: (peaks: Float32Array, width: number, height: number) => string }} */
 export const waveform = waveformModule;
-/** @type {{ sendState: typeof sendStateModule.sendState, sendProblem: typeof sendStateModule.sendProblem }} */
+/** @type {{ sendState: typeof sendStateModule.sendState, sendProblem: typeof sendStateModule.sendProblem, linkReady: typeof sendStateModule.linkReady }} */
 export const sending = sendStateModule;
 /** @type {{ getApi: () => Promise<Api|null> }} */
 export const net = apiModule;

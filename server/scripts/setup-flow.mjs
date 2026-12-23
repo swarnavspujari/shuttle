@@ -38,7 +38,7 @@ import {
  *   writeLocal: (text: string) => void,
  *   template: () => string,
  *   copyDesign: () => Promise<void>,
- *   waitForHealth: (url: string) => Promise<void>,
+ *   waitForHealth: (url: string, version: string|null) => Promise<void>,
  *   rand: (n: number) => Uint8Array,
  *   log: (line: string) => void,
  * }} Deps
@@ -192,8 +192,40 @@ async function publish(deps) {
   const res = await deps.wrangler(WRANGLER.deploy);
   const url = parseWorkersDevUrl(res.out);
   if (!url) throw new Error('Could not read your server address from wrangler. Look for a workers.dev address above.');
-  await deps.waitForHealth(url);
+  await deps.waitForHealth(url, /^APP_VERSION\s*=\s*"([^"]+)"/m.exec(deps.readLocal() ?? '')?.[1] ?? null);
   return url;
+}
+
+/**
+ * Waits until the server answers with the version just published: for some seconds after a deploy
+ * Cloudflare can still answer with the one before.
+ * @param {string} url
+ * @param {string|null} version Null when it is not known: any Shuttle answer counts.
+ * @param {{ fetch?: typeof fetch, waitMs?: number, everyMs?: number }} [o]
+ * @returns {Promise<void>}
+ */
+export async function waitForHealth(url, version, { fetch: get = fetch, waitMs = 60_000, everyMs = 1500 } = {}) {
+  const until = Date.now() + waitMs;
+  /** @type {string|null} */
+  let seen = null;
+  do {
+    try {
+      const res = await get(`${url}/api/health`, { cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+      const body = res.ok ? await res.json() : null;
+      if (body?.name === 'shuttle') {
+        seen = String(body.version);
+        if (version === null || seen === version) return;
+      }
+    } catch {
+      // not up yet
+    }
+    await new Promise((r) => setTimeout(r, everyMs));
+  } while (Date.now() < until);
+  const seconds = Math.round(waitMs / 1000);
+  if (seen === null) throw new Error(`Your server at ${url} did not answer within ${seconds} seconds. Try again in a minute.`);
+  throw new Error(
+    `Version ${version} was published, but your server at ${url} still answers with version ${seen} after ${seconds} seconds. Open ${url}/api/health in a minute: if it still says ${seen}, run this command again.`,
+  );
 }
 
 /**
@@ -207,7 +239,15 @@ export async function runSetup(deps, args) {
   await prepareConfig(deps, args, 'setup');
   await deps.wrangler(WRANGLER.migrate);
   const ownerKey = await setSecrets(deps, args);
-  const url = await publish(deps);
+  /** @type {string} */
+  let url;
+  try {
+    url = await publish(deps);
+  } catch (e) {
+    // The server already has the new key, and it is shown only once: not lost with the error.
+    if (ownerKey) deps.log(`Owner key:      ${ownerKey}   (shown once; keep it secret)`);
+    throw e;
+  }
   return readyMessage(url, ownerKey);
 }
 

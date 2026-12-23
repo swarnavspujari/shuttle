@@ -10,6 +10,7 @@ $env:SHUTTLE_CHROMIUM_PATH = "$env:LOCALAPPDATA\ms-playwright\chromium-1254\chro
 node bench/run.mjs --reps=2          # everything: reference + 8 video configs + step pictures
 node bench/run.mjs --pictures-only   # about 10 s
 node bench/run.mjs --video-only --configs=v0-baseline,v4-fps20 --reps=2
+node bench/quality.mjs            # 0.82 against 0.77 for reading (4.3)
 node bench/run.mjs --force-ref       # re-record the 8 Mbps reference (otherwise bench/out/ref-8m-high.mp4 is reused)
 ```
 
@@ -85,6 +86,49 @@ Lossless WebP is 3.7x larger on this fixture (anti-aliased text on gradients and
 "smaller of lossy and lossless" rule never picks it. Chrome 158 does not encode AVIF from a canvas.
 Lowering the quality trades SSIM for size at about 0.00035 SSIM per percent of bytes; the 20% target
 would need about -0.007, past the -0.005 limit.
+
+### 4.3 WebP 0.77 instead of 0.82, read by eye and by an AI
+
+Verdict: **0.82 stays.** 0.77 is 12.6% smaller (60.1 to 52.6 KiB on average), but the AI reader made
+one more error with it. The rule was: ship 0.77 only when reading errors are not higher and no
+difference shows at 100%.
+
+Method (`node bench/quality.mjs`, then `--score`): 16 captures with the extension's own
+`captureVisibleTab` and `makeStepImage`, only the quality number changed: seven kinds of page at
+device pixel ratio 1 and 2 (names end in the window width), and two in a 1920 px window, stored at
+1600. The photo page is a drawn texture, not a photograph. Each page has ten random strings of
+look-alikes (0/O, 1/l/I, 5/S, 8/B, amounts with commas and points) at 10, 11 and 12 px. One reader
+(Claude) read crops of the strings at 100%, 0.77 first for half of the captures, and wrote the
+readings down before the truth was opened. The second reading of a capture is not independent of the
+first. Errors are wrong characters out of 1,424.
+
+| Capture | Picture | KiB 0.82 | KiB 0.77 | SSIM 0.82 | SSIM 0.77 | Errors 0.82 | Errors 0.77 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `table-1x-1280` | 1264x805 | 93.7 | 83.7 | 0.9984 | 0.9977 | 2 | 2 |
+| `small-1x-1280` | 1264x805 | 137.2 | 120.5 | 0.9991 | 0.9988 | 5 | 5 |
+| `grey-1x-1280` | 1264x805 | 50.5 | 43.4 | 0.9987 | 0.9978 | 4 | 4 |
+| `buttons-1x-1280` | 1264x805 | 14.6 | 13.0 | 0.9996 | 0.9995 | 4 | 4 |
+| `dark-1x-1280` | 1264x805 | 92.3 | 82.0 | 0.9975 | 0.9966 | 7 | 7 |
+| `code-1x-1280` | 1264x805 | 35.0 | 30.7 | 0.9995 | 0.9993 | 1 | 1 |
+| `photo-1x-1280` | 1264x805 | 33.9 | 27.5 | 0.9789 | 0.9753 | 2 | 2 |
+| `table-2x-1280` | 1264x805 | 79.3 | 71.0 | 0.9982 | 0.9967 | 2 | 2 |
+| `small-2x-1280` | 1264x805 | 117.7 | 103.2 | 0.9992 | 0.9987 | 2 | 2 |
+| `grey-2x-1280` | 1264x805 | 46.6 | 40.0 | 0.9981 | 0.9968 | 2 | 2 |
+| `buttons-2x-1280` | 1264x805 | 14.0 | 12.6 | 0.9996 | 0.9995 | 2 | 2 |
+| `dark-2x-1280` | 1264x805 | 78.1 | 68.8 | 0.9949 | 0.9933 | 4 | 4 |
+| `code-2x-1280` | 1264x805 | 33.1 | 29.2 | 0.9995 | 0.9993 | 1 | 1 |
+| `photo-2x-1280` | 1264x805 | 33.1 | 26.6 | 0.9806 | 0.9763 | 4 | 4 |
+| `table-1x-1920` | 1600x845 | 67.9 | 59.5 | 0.9974 | 0.9954 | 4 | 4 |
+| `grey-1x-1920` | 1600x845 | 34.8 | 29.2 | 0.9986 | 0.9976 | 10 | 11 |
+| Total | | 60.1 (mean) | 52.6 (mean) | | | 56 | 57 |
+
+Nearly all errors are l read as I, which Segoe UI draws almost the same: 3 strings of 160 are wrong
+at either quality when l and I count as one, and no amount was misread. The one string that differs is
+10 px light grey text scaled down from 1920 px (`BB55-I11S5`: read `8B5S-I11S5` at 0.82, `8955-I1155`
+at 0.77). By eye at 100% (all crops one at a time, this one also side by side): no difference
+except in that string. Side by side at 200% (six captures) the same light grey text is slightly fainter and more broken at 0.77, and text on coloured buttons,
+dark tables, code and the photo page look the same. One error is within chance, but it falls where
+the quality loss would show first, and the gain is about 7 KiB per step.
 
 ## 5. Not verified
 

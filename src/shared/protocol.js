@@ -33,6 +33,7 @@ export const MSG = Object.freeze({
   PROGRESS: 'sw/progress',
   STEP_EVENT: 'sw/step-event',
   STEP_PRESHOT: 'sw/step-preshot',
+  STEP_LEFT: 'sw/step-left',
   CHECK_STEP: 'sw/check-step',
   INJECT_UI: 'sw/inject-ui',
   FOCUS_RECORDING: 'sw/focus-recording',
@@ -457,12 +458,13 @@ export function isStepEvent(v) {
     'privateRects',
     'viewport',
   ];
-  if (!hasExactKeys(v, keys)) return false;
+  if (!hasExactKeys(v, 'doneAtMs' in v ? [...keys, 'doneAtMs'] : keys)) return false;
   const page = v['page'];
   const viewport = v['viewport'];
   return (
     isOneOf(v['action'], ACTIONS) &&
     isNonNeg(v['atMs']) &&
+    (!('doneAtMs' in v) || isNonNeg(v['doneAtMs'])) &&
     isRecord(page) &&
     hasExactKeys(page, ['url', 'title']) &&
     isStr(page['url'], 8192) &&
@@ -548,6 +550,16 @@ const frameOp = (v) => isOneOf(v, FRAME_OPS);
 const wordList = (v) =>
   isListOf(v, (w) => isStr(w, MAX_WORD_LENGTH) && w.length >= 1, MAX_WORDS);
 
+/** The page on screen, as `viewId()` in src/page/steps-core.js writes it. @type {Validator} */
+const isView = (v) => typeof v === 'string' && /^[0-9a-f]{24}:\d{1,9}$/.test(v);
+/** What the blur of a picture depends on (`TopState` in src/page/steps-core.js). */
+const TOP_STATE = {
+  rects: /** @type {Validator} */ ((v) => isListOf(v, isRect, MAX_SHOT_RECTS)),
+  viewport: isShotViewport,
+  view: isView,
+  changes: /** @type {Validator} */ ((v) => Number.isSafeInteger(v) && Number(v) >= 0),
+};
+
 /**
  * Exact field validators per message type. A message must have exactly these fields (and `v`,
  * `target`, `type`), each passing its validator.
@@ -558,13 +570,9 @@ export const FIELDS = Object.freeze({
   [MSG.OPEN_RECORDER]: { options: isRecOptions },
   [MSG.REC_STATE]: { state: (v) => v === null || isRecState(v) },
   [MSG.PROGRESS]: { videoId, progress: (v) => v === null || isJobProgress(v) },
-  [MSG.STEP_EVENT]: { sessionId, event: isStepEvent },
-  [MSG.STEP_PRESHOT]: {
-    sessionId,
-    rects: (v) => isListOf(v, isRect, MAX_SHOT_RECTS),
-    uiRects: (v) => isListOf(v, isRect, 4),
-    viewport: isShotViewport,
-  },
+  [MSG.STEP_EVENT]: { sessionId, event: isStepEvent, view: isView, ownPage: isBool },
+  [MSG.STEP_PRESHOT]: { sessionId, ...TOP_STATE, uiRects: (v) => isListOf(v, isRect, 4) },
+  [MSG.STEP_LEFT]: { sessionId, ...TOP_STATE },
   [MSG.CHECK_STEP]: { tabId: isId, step: isCheckStep, highlight: isBool },
   [MSG.INJECT_UI]: { tabId: isId },
   [MSG.FOCUS_RECORDING]: {},
@@ -606,6 +614,7 @@ export const FIELDS = Object.freeze({
     reuseLast: isBool,
     shotRects: (v) => v === null || isListOf(v, isRect, 2 * MAX_SHOT_RECTS),
     shotViewport: (v) => v === null || isShotViewport(v),
+    shotAt: (v) => v === null || isNonNeg(v),
     noPicture: isBool,
   },
   [MSG.KICK]: { videoId: (v) => v === null || isVideoId(v) },
@@ -630,7 +639,7 @@ export const FIELDS = Object.freeze({
   [MSG.UI_UNMOUNT]: { sessionId },
   [MSG.STEPS_START]: { sessionId, hideEmails: isBool, words: wordList },
   [MSG.STEPS_STOP]: { sessionId },
-  [MSG.STEPS_RECTS]: { sessionId },
+  [MSG.STEPS_RECTS]: { sessionId, settled: isBool },
   [MSG.UI_FRAME_HELLO]: { sessionId, frame: frameKind },
   [MSG.UI_FRAME_LAYOUT]: { sessionId, frame: frameKind, op: frameOp, x: layoutNum, y: layoutNum },
   [MSG.UI_SHOT]: { sessionId, hidden: isBool },
@@ -647,6 +656,7 @@ export const ALLOWED_SENDERS = Object.freeze({
   [MSG.PROGRESS]: ['offscreen'],
   [MSG.STEP_EVENT]: ['content'],
   [MSG.STEP_PRESHOT]: ['content'],
+  [MSG.STEP_LEFT]: ['content'],
   [MSG.CHECK_STEP]: ['review'],
   [MSG.INJECT_UI]: ['popup'],
   [MSG.FOCUS_RECORDING]: ['popup'],
@@ -700,6 +710,7 @@ const CROSS_CHECKS = Object.freeze({
     // A new picture always comes with the blur worked out for it, and only with it.
     (m['screenshot'] === null) === (m['shotRects'] === null) &&
     (m['screenshot'] === null) === (m['shotViewport'] === null) &&
+    (m['screenshot'] === null) === (m['shotAt'] === null) &&
     (m['noPicture'] !== true || (m['screenshot'] === null && m['reuseLast'] !== true)),
   [MSG.FRAME_LAYOUT]: (m) => isFrameLayout(m),
   [MSG.UI_FRAME_LAYOUT]: (m) => isFrameLayout(m),

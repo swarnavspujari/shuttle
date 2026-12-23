@@ -23,13 +23,18 @@
  * @property {string} sessionId
  * @property {boolean} hideEmails
  * @property {string[]} words
- * @property {(event: StepEvent) => Promise<boolean>} send Sends `sw/step-event`.
+ * @property {(event: StepEvent, page: { view: string, ownPage: boolean }) => Promise<boolean>} send
+ *   Sends `sw/step-event`. `view`: the page the step was made on (`viewId`). `ownPage`: a picture was
+ *   asked for before this step, because it can open another page: only a picture of `view` will do.
  * @property {(node: EventTarget) => boolean} [isOwnUi] True for Shuttle's own host element.
  * @property {() => Promise<void>} [beforeShot] Called before an event is sent.
  * @property {() => void} [afterShot] Called after the reply.
- * @property {(r: { rects: Rect[], viewport: StepEvent['viewport'] }) => void} [preShot] Top frame:
- *   called at `pointerdown` and at Enter in a text field, with the page's blur worked out now, so
- *   the picture is taken before a click or Enter can open another page.
+ * @property {(r: TopState) => void} [left] Top frame: the page goes away right after `preShot`; its
+ *   last state, for the check of that picture.
+ * @property {(r: TopState) => void} [preShot] Top frame:
+ *   called at `pointerdown` and at a key that can open another page (Enter in a text field; Enter or
+ *   Space on a link or submit button), with the page's blur worked out now, so the picture is taken
+ *   before that page opens.
  */
 
 // ---------------------------------------------------------------------------------------------
@@ -1150,15 +1155,236 @@ export function privateRects(doc, dx = 0, dy = 0, depth = 0) {
 }
 
 /**
+ * What the blur of a picture depends on. A picture is safe to keep only when this is the same before
+ * and after it was taken (pattern-format 3.4).
+ * @typedef {{ rects: Rect[], viewport: StepEvent['viewport'], view: string, changes: number }} TopState
+ */
+
+/** Elements that can be private or hold something private. */
+const FIELDS = 'input, textarea, select, iframe, frame, [contenteditable]';
+/** A change this recent may not be on the screen yet. */
+const SETTLE_MS = 100;
+/** How long `settle` waits for a page that keeps changing. */
+const SETTLE_MAX_MS = 300;
+/** Changes seen so far: a field or frame added or removed, or a private one (or a frame) moved. */
+let changes = 0;
+/** When the page last scrolled, changed its address, or `changes` went up (`performance.now()`). */
+let changedAt = -Infinity;
+/** How long the private fields are looked at in every frame after a blur was worked out, or after a restyle. */
+const WATCH_MS = 3000;
+/**
+ * The private fields and frames of the page (shown or not) and where they were when last looked at.
+ * null: not known (no complete scan yet), then every restyle around any field counts.
+ * @type {{ els: Element[], at: string }|null}
+ */
+let guarded = null;
+let watchUntil = -Infinity;
+let watching = false;
+let viewToken = '';
+let viewCount = 0;
+let viewHref = '';
+
+/**
+ * @returns {string} The page on screen: this document and how many times its address changed. The
+ *   address itself (it may hold secrets) is not in it.
+ */
+export function viewId() {
+  if (viewToken === '') {
+    viewToken = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    viewHref = location.href;
+  } else if (location.href !== viewHref) {
+    viewHref = location.href;
+    viewCount += 1;
+    changedAt = performance.now();
+  }
+  return `${viewToken}:${viewCount}`;
+}
+
+function changed() {
+  changes += 1;
+  changedAt = performance.now();
+}
+
+/**
+ * Where private fields and frames are on the screen, as `scanPrivate` would say (a frame also: where
+ * its content starts).
+ * @param {Element[]} els
+ * @returns {string}
+ */
+function placesOf(els) {
+  let out = '';
+  for (const el of els) {
+    const view = el.ownerDocument.defaultView;
+    const r = el.getBoundingClientRect();
+    if (!view || r.width <= 0 || r.height <= 0 || r.right <= 0 || r.bottom <= 0 || r.left >= view.innerWidth || r.top >= view.innerHeight) {
+      out += '-;';
+      continue;
+    }
+    const { x, y, width, height } = toRect(r);
+    out += `${x},${y},${width},${height}`;
+    if (el.localName === 'iframe' || el.localName === 'frame') {
+      const box = contentBox(/** @type {HTMLIFrameElement} */ (el));
+      // Only for a same-origin frame: another one is blurred as a whole anyway.
+      const turned = /** @type {HTMLIFrameElement} */ (el).contentDocument !== null && !isUpright(el);
+      out += `,${Math.round(box.x)},${Math.round(box.y)}${turned ? ',turned' : ''}`;
+    }
+    out += ';';
+  }
+  return out;
+}
+
+/** Looks where the private fields are now; a move counts as a change. */
+function lookAgain() {
+  if (!guarded) return;
+  const at = placesOf(guarded.els);
+  if (at === guarded.at) return;
+  guarded.at = at;
+  changed();
+}
+
+/**
+ * Looks at the private fields in every frame for a while: a transition or an animation moves them
+ * without any change of the page, and what moves them may be outside of them.
+ */
+function watch() {
+  if (!guarded || guarded.els.length === 0) return;
+  watchUntil = performance.now() + WATCH_MS;
+  if (watching) return;
+  watching = true;
+  const next = () => {
+    watching = active !== null && performance.now() < watchUntil;
+    if (!watching) return;
+    lookAgain();
+    requestAnimationFrame(next);
+  };
+  requestAnimationFrame(next);
+}
+
+/**
+ * @param {Node} outer
+ * @param {Element} el
+ * @returns {boolean} True when `el` is `outer` or inside it, also through open shadow roots and
+ *   same-origin frames.
+ */
+function holds(outer, el) {
+  /** @type {Element|null} */
+  let at = el;
+  while (at) {
+    if (outer.contains(at)) return true;
+    const root = at.getRootNode();
+    at = root instanceof ShadowRoot ? root.host : (root.ownerDocument ?? /** @type {Document} */ (root)).defaultView?.frameElement ?? null;
+  }
+  return false;
+}
+
+/**
+ * A field or frame that comes or goes always counts. A restyle counts only when it is of an element
+ * that is, or holds, a private field or a frame, and only when it moved one (shown and hidden count
+ * as moved). That is as safe as counting every restyle: this runs after the script that made the
+ * change and before the page is painted, so every painted state it leads to was looked at here, and
+ * what a restyle sets going later (a transition) is looked at in every frame by `watch`. When nobody
+ * was watching (WATCH_MS went by), or the private fields are not known, it counts as before.
+ * @param {MutationRecord[]} records
+ */
+function onMutations(records) {
+  /** Restyled elements, each once. @type {Set<Element>} */
+  const restyled = new Set();
+  for (const r of records) {
+    if (r.type === 'attributes') {
+      const el = r.target;
+      if (!(el instanceof Element)) continue;
+      if (r.attributeName === 'type') {
+        if (r.oldValue?.toLowerCase() === 'password') wasPassword.add(el);
+        if (el.matches(FIELDS)) changed();
+      } else if (!guarded) {
+        if (el.matches(FIELDS) || el.querySelector(FIELDS) !== null) changed();
+      } else {
+        restyled.add(el);
+      }
+      continue;
+    }
+    for (const n of [...r.addedNodes, ...r.removedNodes]) {
+      if (!(n instanceof Element) || !(n.matches(FIELDS) || n.querySelector(FIELDS) !== null)) continue;
+      changed();
+      if (guarded && n.isConnected) guard(n);
+    }
+  }
+  const els = guarded?.els ?? [];
+  if (![...restyled].some((el) => els.some((g) => holds(el, g)))) return;
+  if (!watching) changes += 1;
+  lookAgain();
+  watch();
+}
+
+/** Adds the private fields and frames of an element that was just added. @param {Element} added */
+function guard(added) {
+  if (!guarded) return;
+  const known = new Set(guarded.els);
+  for (const el of [added, ...deepElements(added)]) {
+    const isFrame = el.localName === 'iframe' || el.localName === 'frame';
+    if (isFrame || (isField(el) && privateKindOf(el) !== null)) known.add(el);
+  }
+  guarded.els = [...known].filter((el) => el.isConnected);
+  guarded.at = placesOf(guarded.els);
+}
+
+/**
+ * Zoomed in with a pinch: the capture shows a part of the window enlarged, while every rectangle is
+ * of the whole window. (The browser's own zoom, Ctrl and +, changes the window's size in CSS px.)
+ */
+function isPinched() {
+  const v = window.visualViewport;
+  return v !== null && (Math.abs(v.scale - 1) > 0.001 || Math.abs(v.offsetLeft) > 0.5 || Math.abs(v.offsetTop) > 0.5);
+}
+
+/** @param {Event} e */
+function onScroll(e) {
+  // A part of the page that scrolls by itself matters only when it moves a private field.
+  if (e.target instanceof Element && guarded) {
+    const el = e.target;
+    if (guarded.els.some((g) => holds(el, g))) lookAgain();
+    return;
+  }
+  changedAt = performance.now();
+}
+
+/** @returns {boolean} True when nothing that matters to the blur changed in the last 100 ms. */
+const isSettled = () => performance.now() - changedAt >= SETTLE_MS;
+
+/**
+ * `topRects` for a picture taken after the answer: waits (at most 300 ms) until the page has not
+ * changed for a moment, works the blur out, and answers once that state is painted.
+ * @returns {Promise<ReturnType<typeof topRects>>}
+ */
+export async function settledTopRects() {
+  const frame = () => new Promise((resolve) => {
+    requestAnimationFrame(resolve);
+    setTimeout(resolve, SETTLE_MS); // A tab that is not shown has no frames.
+  });
+  const end = performance.now() + SETTLE_MAX_MS;
+  while (!isSettled() && performance.now() < end) await frame();
+  const r = topRects();
+  await frame();
+  await frame();
+  return r;
+}
+
+/**
  * The private-field rectangles of the top page, worked out now: this document, every same-origin
  * frame inside it, and every frame of another origin as one whole rectangle. `complete` is false
- * when the page was too big to finish within the time budget (the step then gets no picture).
+ * when the page was too big to finish within the time budget, or is zoomed in with a pinch (the step
+ * then gets no picture).
  * @param {number} [budgetMs]
- * @returns {{ rects: Rect[], complete: boolean, visible: boolean, viewport: StepEvent['viewport'] }}
+ * @returns {TopState & { complete: boolean, visible: boolean }}
  */
 export function topRects(budgetMs = RECTS_BUDGET_MS) {
+  onMutations(typeWatch?.takeRecords() ?? []);
+  const view = viewId();
   const r = scanPrivate(document, 0, 0, 0, performance.now() + budgetMs);
-  return { rects: r.rects, complete: r.complete, visible: document.visibilityState === 'visible', viewport: ownViewport() };
+  // Not after Stop: an answer still on its way must not keep the page's elements.
+  guarded = active !== null && r.complete ? { els: r.els, at: placesOf(r.els) } : null;
+  watch();
+  return { rects: r.rects, complete: r.complete && !isPinched(), visible: document.visibilityState === 'visible', viewport: ownViewport(), view, changes };
 }
 
 /**
@@ -1167,11 +1393,14 @@ export function topRects(budgetMs = RECTS_BUDGET_MS) {
  * @param {number} dy
  * @param {number} depth
  * @param {number} deadline `performance.now()` value to stop at.
- * @returns {{ rects: Rect[], complete: boolean }}
+ * @returns {{ rects: Rect[], els: Element[], complete: boolean }} `els`: every private field and
+ *   frame, shown or not.
  */
 function scanPrivate(doc, dx, dy, depth, deadline) {
   /** @type {Rect[]} */
   const out = [];
+  /** @type {Element[]} */
+  const els = [];
   let complete = true;
   const view = doc.defaultView;
   const width = view?.innerWidth ?? 0;
@@ -1180,7 +1409,7 @@ function scanPrivate(doc, dx, dy, depth, deadline) {
   const labels = labelMap(all);
   let n = 0;
   for (const el of all) {
-    if (out.length >= MAX_RECTS) break;
+    if (out.length > MAX_RECTS) break;
     n += 1;
     if ((n & 255) === 0 && performance.now() > deadline) {
       complete = false;
@@ -1192,34 +1421,66 @@ function scanPrivate(doc, dx, dy, depth, deadline) {
       field ? privateKindOf(el, labels) : el.attributes.length === 0 ? null : isPrivateField(fieldInfo(el, labels), config.words)
     );
     if (marked !== null) {
+      els.push(el);
       const r = el.getBoundingClientRect();
       const visible =
         r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < width && r.top < height;
       if (visible) out.push(toRect(r, dx, dy));
     }
-    if ((el.localName === 'iframe' || el.localName === 'frame') && depth < 5) {
+    if (el.localName === 'iframe' || el.localName === 'frame') {
+      els.push(el);
       /** @type {Document|null} */
       let inner = null;
       try {
-        inner = /** @type {HTMLIFrameElement} */ (el).contentDocument;
+        // Nested deeper than this: not looked into, so covered as a whole.
+        inner = depth < 5 ? /** @type {HTMLIFrameElement} */ (el).contentDocument : null;
       } catch {
         inner = null;
       }
-      if (inner) {
+      if (inner && isUpright(el)) {
         const box = contentBox(/** @type {HTMLIFrameElement} */ (el));
         const r = scanPrivate(inner, dx + box.x, dy + box.y, depth + 1, deadline);
         out.push(...r.rects);
+        els.push(...r.els);
         if (!r.complete) complete = false;
       } else {
         // A frame of another site: its fields cannot be seen from here, so the whole frame is
-        // treated as private in this screenshot (never leak what might be in it).
+        // treated as private in this screenshot (never leak what might be in it). The same for a
+        // frame that is scaled or turned: where its fields are on the screen is not known.
         const r = el.getBoundingClientRect();
         const visible = r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < width && r.top < height;
         if (visible) out.push(toRect(r, dx, dy));
       }
     }
   }
-  return { rects: out.slice(0, MAX_RECTS), complete };
+  // More private fields than a picture can have blurred: not complete.
+  return { rects: out.slice(0, MAX_RECTS), els, complete: complete && out.length <= MAX_RECTS };
+}
+
+/**
+ * @param {Element} frame
+ * @returns {boolean} True when a frame's content is on the screen as it is in the frame, only moved:
+ *   neither the frame nor anything around it is scaled, turned, mirrored or zoomed.
+ */
+function isUpright(frame) {
+  const box = frame.getBoundingClientRect();
+  const { offsetWidth, offsetHeight } = /** @type {HTMLElement} */ (frame);
+  if (Math.abs(box.width - offsetWidth) > 1 || Math.abs(box.height - offsetHeight) > 1) return false;
+  // Half a turn, a mirror image or a square on its side has the same size.
+  /** @type {Element|null} */
+  let el = frame;
+  while (el) {
+    const s = getComputedStyle(el);
+    if ((s.rotate || 'none') !== 'none' || (s.scale || 'none') !== 'none' || (s.offsetPath || 'none') !== 'none') return false;
+    if (Number(s.getPropertyValue('zoom') || 1) !== 1) return false;
+    if (s.transform !== 'none') {
+      const m = new DOMMatrixReadOnly(s.transform);
+      if (!m.is2D || m.a !== 1 || m.b !== 0 || m.c !== 0 || m.d !== 1) return false;
+    }
+    const root = el.getRootNode();
+    el = el.assignedSlot ?? el.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+  }
+  return true;
 }
 
 /**
@@ -1353,7 +1614,7 @@ function onChildAsks(e) {
 
 /** @type {CaptureOptions|null} */
 let active = null;
-/** @type {{ el: Element, pointerId: number, x: number, y: number, target: TargetInfo, rects: Rect[], frame: Promise<FrameInfo> }|null} */
+/** @type {{ el: Element, pointerId: number, x: number, y: number, target: TargetInfo, rects: Rect[], frame: Promise<FrameInfo>, view: string }|null} */
 let pending = null;
 /** @type {Element|null} */
 let pendingEnter = null;
@@ -1413,25 +1674,28 @@ function fromOwnUi(e) {
   return e.composedPath().some((n) => isOwn(n));
 }
 
-/** @returns {StepEvent['page']} */
-function pageInfo() {
-  return { url: cleanUrl(location.href), title: hideText(collapse(document.title)).slice(0, 2000) };
+/** @param {{ url: string, title: string }} [seen] The raw address and title. @returns {StepEvent['page']} */
+function pageInfo(seen = { url: location.href, title: document.title }) {
+  return { url: cleanUrl(seen.url), title: hideText(collapse(seen.title)).slice(0, 2000) };
 }
 
 /**
  * Builds and sends one step.
- * @param {{ action: StepEvent['action'], target: TargetInfo|null, rects: Rect[], value?: string|null, key?: string|null, redactedKind?: RedactedKind|null, frame?: Promise<FrameInfo> }} s
+ * @param {{ action: StepEvent['action'], target: TargetInfo|null, rects: Rect[], value?: string|null, key?: string|null, redactedKind?: RedactedKind|null, frame?: Promise<FrameInfo>, typed?: { from: number, to: number, page: StepEvent['page'] }, view?: string, ownPage?: boolean }} s
  * @returns {Promise<void>}
  */
 async function emit(s) {
   const run = active;
   if (!run) return;
-  const page = pageInfo();
+  const page = s.typed?.page ?? pageInfo();
+  const view = s.view ?? viewId();
+  const ownPage = s.ownPage === true || performance.now() - askedAt < ASKED_MS;
   const where = await (s.frame ?? frameInfo());
   /** @type {StepEvent} */
   const event = {
     action: s.action,
-    atMs: Math.round(performance.timeOrigin + performance.now()),
+    atMs: s.typed?.from ?? Date.now(),
+    ...(s.typed ? { doneAtMs: s.typed.to } : {}),
     page,
     frame: where.path.length > 0 ? where.path : null,
     target: s.target
@@ -1445,7 +1709,7 @@ async function emit(s) {
   };
   try {
     if (run.beforeShot) await run.beforeShot();
-    await run.send(event);
+    await run.send(event, { view, ownPage });
   } catch {
     // The service worker may be restarting; the step is lost, never retried with stale data.
   } finally {
@@ -1468,10 +1732,11 @@ function onPointerDown(e) {
     target: describeTarget(el),
     rects: top ? top.rects : privateRects(document),
     frame: frameInfo(),
+    view: viewId(),
   };
   // A link or a submit button opens the next page right after `pointerup`: the picture of this
   // click (and of a field's typing it ends) is taken now (pattern-format 3.4).
-  if (top && top.complete && top.visible && opensPage(el)) active.preShot?.({ rects: top.rects, viewport: top.viewport });
+  if (top && opensPage(el)) takePreShot(top);
 }
 
 /**
@@ -1497,7 +1762,7 @@ function onPointerUp(e) {
   const p = pending;
   pending = null;
   if (Math.hypot(e.screenX - p.x, e.screenY - p.y) > DRAG_PX) return;
-  void emit({ action: 'click', target: p.target, rects: p.rects, frame: p.frame });
+  void emit({ action: 'click', target: p.target, rects: p.rects, frame: p.frame, view: p.view });
 }
 
 function onPointerCancel() {
@@ -1514,21 +1779,49 @@ function onClick(e) {
   void emit({ action: 'click', target: describeTarget(el), rects: privateRects(document) });
 }
 
+/** When a picture was last asked for before a step, and for how long that counts. */
+let askedAt = -Infinity;
+const ASKED_MS = 1000;
+
+/** @param {TopState} r @returns {TopState} */
+const stateOf = ({ rects, viewport, view, changes: n }) => ({ rects, viewport, view, changes: n });
+
+/**
+ * Asks for a picture before a click or key opens another page (top frame only). Not when the page
+ * changed a moment ago: the screen may still show what was there before.
+ * @param {ReturnType<typeof topRects>} [now]
+ */
+function takePreShot(now) {
+  if (window.top !== window || !active?.preShot) return;
+  const top = now ?? topRects();
+  askedAt = performance.now();
+  if (top.complete && top.visible && isSettled()) active.preShot(stateOf(top));
+}
+
+function onPageHide() {
+  if (window.top !== window || !active?.left || performance.now() - askedAt >= ASKED_MS) return;
+  const top = topRects();
+  if (top.complete) active.left(stateOf(top));
+}
+
 /** @param {KeyboardEvent} e */
 function onKeyDown(e) {
   if (!active || !e.isTrusted || e.isComposing || fromOwnUi(e)) return;
-  if (e.key !== 'Enter' && e.key !== 'Escape') return;
   const first = e.composedPath()[0];
   const el = first instanceof Element ? first : null;
+  // Enter on a link or a submit button, or Space on the button, opens the next page like a click
+  // of the mouse: the picture is taken now (the step itself comes with the `click`).
+  if (el && !e.repeat && (e.key === 'Enter' || (e.key === ' ' && !el.closest('a[href], area[href]'))) && opensPage(el)) takePreShot();
+  if (e.key !== 'Enter' && e.key !== 'Escape') return;
   const field = el && isField(el) ? el : null;
   if (e.key === 'Enter') {
     if (!field || !isTextField(field)) return;
     // Enter in a form's field submits it.
-    if (window.top === window && active.preShot && field instanceof HTMLInputElement && field.form !== null) {
-      const top = topRects();
-      if (top.complete && top.visible) active.preShot({ rects: top.rects, viewport: top.viewport });
-    }
+    if (field instanceof HTMLInputElement && field.form !== null) takePreShot();
     pendingEnter = field;
+    // Read now: the page may open another view before the timer runs, and only a picture of the
+    // page the key was pressed on will do.
+    const view = viewId();
     setTimeout(() => {
       if (pendingEnter !== field) return;
       pendingEnter = null;
@@ -1537,6 +1830,8 @@ function onKeyDown(e) {
         key: 'Enter',
         target: describeTarget(field),
         rects: privateRects(document),
+        view,
+        ownPage: true,
       });
     }, 0);
     return;
@@ -1547,6 +1842,33 @@ function onKeyDown(e) {
     target: field ? describeTarget(field) : null,
     rects: privateRects(document),
   });
+}
+
+/**
+ * The first and last input (typing, a paste, autofill) in a text field whose `change` is still to
+ * come: `change` fires when the field is left, which can be much later. The page and the text are
+ * those of the last input: what shows up later belongs to a later moment, which may be cut.
+ * `view`: a page that opens another view at Enter takes the field away, and `change` comes only then.
+ * @type {WeakMap<Element, { from: number, to: number, url: string, title: string, value: string, view: string }>}
+ */
+let typing = new WeakMap();
+
+/** @param {Event} e */
+function onInput(e) {
+  const el = e.composedPath()[0];
+  if (!active || !e.isTrusted || !(el instanceof Element) || !isTextField(el)) return;
+  const now = Date.now();
+  typing.set(el, { from: typing.get(el)?.from ?? now, to: now, url: location.href, title: document.title, value: /** @type {HTMLInputElement} */ (el).value, view: viewId() });
+}
+
+/**
+ * A field left without a `change` (its text is what it was): what was typed there is no step.
+ * @param {FocusEvent} e
+ */
+function onFocusOut(e) {
+  const el = e.composedPath()[0];
+  // Still the active element when only the window lost the focus.
+  if (el instanceof Element && /** @type {Document|ShadowRoot} */ (el.getRootNode()).activeElement !== el) typing.delete(el);
 }
 
 /** @param {Event} e */
@@ -1582,8 +1904,16 @@ function onChange(e) {
   const field = isPrivateField(fieldInfo(el), config.words);
   // Secrets inside a longer value are hidden word by word; at most 80 characters are kept.
   const r = field ? { value: null, kind: field } : redactTyped(value, { ...config, fieldName: fieldNameOf(fieldInfo(el)) });
+  const last = typing.get(el);
+  typing.delete(el);
+  // A text the page itself changed since (or that came without an input) is the text of now.
+  const same = last !== undefined && last.value === value;
+  const typed = { from: last?.from ?? Date.now(), to: same ? last.to : Date.now(), page: same ? pageInfo(last) : pageInfo() };
   void emit({
     action: 'type',
+    typed,
+    // Enter opens another view, or did: only a picture of the view that was typed in will do.
+    ...(pendingEnter === el || (last && last.view !== viewId()) ? { view: last?.view ?? viewId(), ownPage: true } : {}),
     target: describeTarget(el),
     rects,
     value: r.value,
@@ -1645,8 +1975,12 @@ const LISTENERS = /** @type {const} */ ([
   ['pointercancel', onPointerCancel],
   ['click', onClick],
   ['keydown', onKeyDown],
+  ['input', onInput],
   ['change', onChange],
   ['focusin', onFocusIn],
+  ['focusout', onFocusOut],
+  ['scroll', onScroll],
+  ['pagehide', onPageHide],
 ]);
 
 /**
@@ -1663,15 +1997,22 @@ export function startCapture(options) {
     window.addEventListener(type, /** @type {EventListener} */ (fn), true);
   }
   notePasswords(document);
-  typeWatch = new MutationObserver((records) => {
-    for (const r of records) {
-      if (r.oldValue?.toLowerCase() === 'password' && r.target instanceof Element) wasPassword.add(r.target);
-    }
+  viewId();
+  if (window.top === window) topRects();
+  typeWatch = new MutationObserver(onMutations);
+  typeWatch.observe(document, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['type', 'class', 'style', 'hidden', 'open'],
+    attributeOldValue: true,
   });
-  typeWatch.observe(document, { subtree: true, attributes: true, attributeFilter: ['type'], attributeOldValue: true });
+  window.visualViewport?.addEventListener('resize', changed);
+  window.visualViewport?.addEventListener('scroll', changed);
   window.addEventListener('message', onChildAsks, true);
   const nav = /** @type {any} */ (window).navigation;
   nav?.addEventListener?.('navigatesuccess', scheduleNavigate);
+  nav?.addEventListener?.('currententrychange', viewId);
   if (!navigatedInDocument && window.top === window) {
     navigatedInDocument = true;
     if (document.readyState === 'complete') scheduleNavigate();
@@ -1683,13 +2024,17 @@ export function startCapture(options) {
 export function stopCapture() {
   if (!active) return;
   active = null;
+  guarded = null;
   pending = null;
   pendingEnter = null;
+  typing = new WeakMap();
   if (navigateTimer !== null) clearTimeout(navigateTimer);
   navigateTimer = null;
   for (const [type, fn] of LISTENERS) {
     window.removeEventListener(type, /** @type {EventListener} */ (fn), true);
   }
+  window.visualViewport?.removeEventListener('resize', changed);
+  window.visualViewport?.removeEventListener('scroll', changed);
   window.removeEventListener('message', onChildAsks, true);
   window.removeEventListener('load', onLoadForNavigate);
   document.removeEventListener('visibilitychange', onVisibleForNavigate);
@@ -1697,4 +2042,5 @@ export function stopCapture() {
   typeWatch = null;
   const nav = /** @type {any} */ (window).navigation;
   nav?.removeEventListener?.('navigatesuccess', scheduleNavigate);
+  nav?.removeEventListener?.('currententrychange', viewId);
 }

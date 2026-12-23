@@ -128,6 +128,34 @@ async function pillBox(page) {
   }, { message: 'the pill in place' });
 }
 
+test('typing twice in one field keeps the picture of the second time', async ({ context, extensionId, serviceWorker }) => {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const url = `${server.origin}/pages/login.html`;
+  await page.goto(url);
+  const tabId = await tabIdOf(serviceWorker, url);
+  const popup = await openSender(context, extensionId, 'popup');
+  const { sessionId, videoId } = await start(popup, tabId, stepsOnly());
+  await page.bringToFront();
+  await delay(1000);
+  for (const text of ['Silver', ' otter']) {
+    await page.locator('#note').click();
+    await page.keyboard.type(text);
+    await delay(300);
+    await page.locator('h1').click();
+    await delay(1200);
+  }
+  const steps = await stopAndRead(popup, sessionId, videoId);
+  expect(steps.map((s) => [s['action'], s['value']])).toEqual([['type', 'Silver otter']]);
+  const files = await popup.evaluate(async (id) => {
+    const dir = await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('videos')).getDirectoryHandle(id)).getDirectoryHandle('steps');
+    const names = [];
+    for await (const name of /** @type {any} */ (dir).keys()) names.push(name);
+    return names;
+  }, videoId);
+  expect(files).toEqual([steps[0]?.['shotFile']]);
+});
+
 for (const mode of /** @type {const} */ (['tab video', 'steps only'])) {
   test(`${mode}: the step picture never shows Shuttle's pill`, async ({ context, extensionId, serviceWorker }) => {
     test.setTimeout(90_000);
@@ -175,6 +203,9 @@ async function personClick(page, selector) {
   await page.mouse.up();
 }
 
+/** How long the next page is held back after an instant click (see the link tests). */
+const INSTANT_NEXT_PAGE_MS = 400;
+
 const LINK_CASES = /** @type {const} */ ([
   ['steps only', 'person', false],
   ['tab video', 'person', false],
@@ -201,6 +232,16 @@ for (const [mode, how, after] of LINK_CASES) {
     const options = mode === 'tab video' ? tabOptions({ captureSteps: true, tabAudio: false }) : stepsOnly();
     const { sessionId, videoId } = await start(popup, tabId, options);
     await page.bringToFront();
+    if (how === 'instant') {
+      // A real next page needs the network and a render; on a loaded machine the fixture's would be
+      // painted within a few ms of the click and could outrun the picture, which is then refused
+      // (a picture that might show the next page is never kept). Hold the page back so this checks
+      // the picture, not the speed of the machine.
+      await page.route(/shot-b\.html$/, async (route) => {
+        await delay(INSTANT_NEXT_PAGE_MS);
+        await route.continue();
+      });
+    }
     const pill = await pillBox(page);
     await delay(1000);
     if (after) {

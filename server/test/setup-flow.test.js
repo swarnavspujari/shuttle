@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { pickAccount, runSetup, runUpdate } from '../scripts/setup-flow.mjs';
+import { pickAccount, runSetup, runUpdate, waitForHealth } from '../scripts/setup-flow.mjs';
 import { parseArgs, readLocalCap, readLocalToml, renderLocalToml } from '../scripts/setup-lib.mjs';
 
 const TEMPLATE = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
@@ -13,9 +13,9 @@ const ALL_SECRETS = '[{"name":"OWNER_KEY","type":"secret_text"},{"name":"COOKIE_
 
 /**
  * A fake account. `replies` answers by the start of the wrangler command; everything run is recorded.
- * @param {{ local?: string|null, replies?: Record<string, { code?: number, out?: string }> }} [o]
+ * @param {{ local?: string|null, replies?: Record<string, { code?: number, out?: string }>, healthError?: string }} [o]
  */
-function fakeAccount({ local = null, replies = {} } = {}) {
+function fakeAccount({ local = null, replies = {}, healthError = '' } = {}) {
   /** @type {{ args: string[], input?: string }[]} */
   const calls = [];
   /** @type {string[]} */
@@ -50,8 +50,9 @@ function fakeAccount({ local = null, replies = {} } = {}) {
     copyDesign: async () => {
       events.push('copy design');
     },
-    waitForHealth: async (url) => {
-      events.push(`health ${url}`);
+    waitForHealth: async (url, version) => {
+      events.push(`health ${url} ${version}`);
+      if (healthError) throw new Error(healthError);
     },
     rand: (n) => new Uint8Array(n).fill(7),
     log: (line) => {
@@ -88,10 +89,10 @@ test('update: makes no storage, database or secret, and keeps the recorded names
 });
 
 test('update: wrangler.local.toml is written again from the new wrangler.toml (new settings reach the server)', async () => {
-  const old = localFile().replace('APP_VERSION = "0.3.0"', 'APP_VERSION = "0.0.9"');
+  const old = localFile().replace('APP_VERSION = "0.3.1"', 'APP_VERSION = "0.0.9"');
   const a = fakeAccount({ local: old });
   await runUpdate(a.deps, parseArgs(['--deploy-only']));
-  assert.match(a.state.local ?? '', /APP_VERSION = "0\.3\.0"/);
+  assert.match(a.state.local ?? '', /APP_VERSION = "0\.3\.1"/);
   assert.match(a.state.local ?? '', new RegExp(`database_id = "${DB_ID}"`));
 });
 
@@ -287,4 +288,46 @@ test('account: a whoami that cannot be read leaves the choice to wrangler, with 
   /** @type {string[]} */ const lines = [];
   assert.equal(await pickAccount({ whoamiOut: 'something unexpected', log: (l) => lines.push(l) }), null);
   assert.match(lines.join('\n'), /npx wrangler whoami/);
+});
+
+// ---- the version that answers after a deploy ----
+
+/** @param {(string|null)[]} versions What /api/health says, call by call (null: no answer); the last one repeats. */
+function healthOf(versions) {
+  let calls = 0;
+  const get = /** @type {any} */ (async (/** @type {string} */ url) => {
+    assert.equal(url, 'https://shuttle.acme.workers.dev/api/health');
+    const version = versions[Math.min(calls, versions.length - 1)];
+    calls += 1;
+    if (version === null) throw new Error('offline');
+    return Response.json({ name: 'shuttle', version, apiVersion: 1 });
+  });
+  return { get, calls: () => calls };
+}
+const SITE = 'https://shuttle.acme.workers.dev';
+
+test('setup and update wait for the version they published', async () => {
+  const version = /APP_VERSION = "([^"]+)"/.exec(TEMPLATE)?.[1];
+  for (const run of [runSetup, runUpdate]) {
+    const a = fakeAccount({ local: localFile() });
+    await run(a.deps, parseArgs([]));
+    assert.ok(a.events.includes(`health ${SITE} ${version}`), a.events.join('\n'));
+  }
+});
+
+test('waitForHealth: an answer from the version before does not count', async () => {
+  const h = healthOf([null, '0.3.0', '0.3.0', '0.3.1']);
+  await waitForHealth(SITE, '0.3.1', { fetch: h.get, waitMs: 5000, everyMs: 1 });
+  assert.equal(h.calls(), 4);
+});
+
+test('waitForHealth: stops after a while and says which version answers', async () => {
+  await assert.rejects(waitForHealth(SITE, '0.3.1', { fetch: healthOf(['0.3.0']).get, waitMs: 30, everyMs: 5 }), /Version 0\.3\.1 was published, but .* still answers with version 0\.3\.0/);
+  await assert.rejects(waitForHealth(SITE, '0.3.1', { fetch: healthOf([null]).get, waitMs: 30, everyMs: 5 }), /did not answer within/);
+});
+
+test('setup: a new owner key is still shown when the new version does not answer in time', async () => {
+  const a = fakeAccount({ local: localFile(), healthError: 'still the old version' });
+  await assert.rejects(runSetup(a.deps, parseArgs(['--new-key'])), /still the old version/);
+  assert.ok(a.logs.some((l) => /Owner key:\s+shk_/i.test(l)), 'the key is printed');
 });

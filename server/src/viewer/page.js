@@ -3,28 +3,22 @@
  * The viewer page (screens.md 12.1 video, 12.2 steps-only). Server-rendered so it works without
  * JavaScript; viewer.js adds tabs, seek, search, step sync, speed and Copy for AI. Every value
  * from the video (title, transcript, steps, page addresses) is escaped by `html`. Page addresses
- * are text, never links. The video id never appears here, only the slug.
+ * are text, never links; the one link out is the start address in the summary (http and https only). The video id never appears here, only the slug.
  */
 import { html, raw } from '../html.js';
 import { chaptersFrom } from './chapters.js';
 import { documentHtml, formatDate, formatDuration, icon } from './layout.js';
 import { playerHtml } from './player.js';
 import { ALMOST_READY, stateCard } from './states.js';
+import { summaryHtml } from './summary.js';
+import { cleanText } from './text.js';
 
 /**
  * @typedef {{ startMs: number, endMs: number, text: string }} Cue
  * @typedef {{ language: string, cues: Cue[] }} TranscriptDoc
- * @typedef {{ index: number, instruction: string, videoMs: number|null, screenshot: string|null, pageUrl: string, section: string|null, note: string|null, said: string|null }} StepView
+ * @typedef {{ index: number, instruction: string, videoMs: number|null, screenshot: string|null, pageUrl: string, section: string|null, note: string|null, said: string|null, box?: string|null }} StepView `box`: "x y width height" of the element, CSS px of the window
  * @typedef {{ width: number, height: number }|null} ShotSize
  */
-
-/** Characters that must never reach the page from recorded text (bidi and control). */
-const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g;
-
-/** @param {unknown} s @param {number} max */
-export function cleanText(s, max) {
-  return typeof s === 'string' ? s.replace(CONTROL, '').slice(0, max) : '';
-}
 
 /**
  * Steps from a parsed pattern.json, defensively (the file was checked on the way in, but only for
@@ -44,7 +38,28 @@ export function stepsFromPattern(pattern) {
     section: optionalText(s && s.section, 80, true),
     note: optionalText(s && s.note, 500, false),
     said: optionalText(s && s.said, 600, false),
+    box: boxText(s && s.target && s.target.bbox),
   }));
+}
+
+/**
+ * The acted element's place in the picture, for the printout's zoomed crop (viewer.js).
+ * @param {any} b `target.bbox`
+ * @returns {string|null}
+ */
+function boxText(b) {
+  if (!b || typeof b !== 'object') return null;
+  const n = [b.x, b.y, b.width, b.height];
+  return n.every((v) => Number.isSafeInteger(v) && Math.abs(v) < 100000) && b.width > 0 && b.height > 0 ? n.join(' ') : null;
+}
+
+/**
+ * The width of the recorded window in CSS px, for the crop; null when unknown.
+ * @param {any} pattern
+ * @returns {string|null}
+ */
+export function windowText(pattern) {
+  return shotSize(pattern) ? String(pattern.viewport.width) : null;
 }
 
 /**
@@ -170,10 +185,10 @@ function stepGroups(steps) {
 /**
  * @param {string} slug
  * @param {StepView[]} steps
- * @param {{ hasAi: boolean, hasPatternMd: boolean, hasPatternJson: boolean, withVideo: boolean, titleVisible: boolean, shot: ShotSize, title: string }} o
+ * @param {{ hasAi: boolean, hasPatternMd: boolean, hasPatternJson: boolean, withVideo: boolean, titleVisible: boolean, shot: ShotSize, window: string|null, title: string }} o
  */
 function stepsPanel(slug, steps, o) {
-  return html`<section class="v-panel" id="panel-steps" data-panel="steps" aria-labelledby="h-steps">
+  return html`<section class="v-panel" id="panel-steps" data-panel="steps" aria-labelledby="h-steps"${o.window ? html` data-window="${o.window}"` : ''}>
     <h2 class="n-subtitle v-panel-title${o.titleVisible ? '' : ' n-vh'}" id="h-steps" data-panel-title>Steps</h2>
     <div class="v-steps-actions">
       ${o.withVideo ? copyForAi(slug, o.hasAi, 'n-btn-sm') : ''}
@@ -185,7 +200,7 @@ function stepsPanel(slug, steps, o) {
         <div class="n-step-body">
           <p class="n-step-title">${s.instruction}</p>
           ${s.screenshot
-            ? html`<a class="n-step-shot v-shot" href="/v/${slug}/${s.screenshot}" data-shot data-step="${s.index}"><img src="/v/${slug}/${s.screenshot}" alt="${s.instruction}"${o.shot ? html` width="${o.shot.width}" height="${o.shot.height}"` : ''} loading="lazy" decoding="async"></a>`
+            ? html`<a class="n-step-shot v-shot" href="/v/${slug}/${s.screenshot}" data-shot data-step="${s.index}"${s.box ? html` data-box="${s.box}"` : ''}><img src="/v/${slug}/${s.screenshot}" alt="${s.instruction}"${o.shot ? html` width="${o.shot.width}" height="${o.shot.height}"` : ''} loading="lazy" decoding="async"></a>`
             : html`<p class="v-step-nopic n-caption n-muted">No picture</p>`}${s.note ? html`
           <p class="v-step-note" role="note"><span class="v-note-label">Note: </span>${s.note}</p>` : ''}${s.said ? html`
           <p class="v-step-said"><span class="v-said-label">Said: </span>${s.said}</p>` : ''}
@@ -218,10 +233,10 @@ function chapterList(chapters) {
  *   slug: string, title: string, kind: 'video'|'steps', createdAt: number, durationMs: number,
  *   mediaType: string|null, mediaFinal?: boolean, hasPoster: boolean, files: Set<string>, allowDownload: boolean,
  *   transcript: TranscriptDoc|null, steps: StepView[], shot?: ShotSize,
- *   mediaRemoved?: boolean, goal?: string, link?: string
+ *   mediaRemoved?: boolean, window?: string|null, summary?: import('./summary.js').Summary|null, link?: string
  * }} v `mediaRemoved`: the server took the video away (retention) and kept the steps, so the page
- *   is the steps page with a notice. `goal` is the Pattern's goal and `link` the page's own address:
- *   both only show on the printout.
+ *   is the steps page with a notice. `summary` is the block under the title (summary.js), `window` the recorded
+ *   window (`windowText`), and `link` the page's own address, which only shows on the printout.
  */
 export function viewerDocument(v) {
   const { slug } = v;
@@ -235,7 +250,6 @@ export function viewerDocument(v) {
   // A page with no video still shows what was said, as text, when the link has a transcript.
   const textTranscript = !withVideo && v.transcript !== null && v.transcript.cues.length > 0 ? v.transcript : null;
   const chapters = withVideo ? chaptersFrom(v.steps, v.durationMs) : [];
-  const goal = cleanText(v.goal, 600).trim();
   const panelOpts = {
     hasAi,
     hasPatternMd: v.files.has('pattern.md'),
@@ -243,6 +257,7 @@ export function viewerDocument(v) {
     withVideo,
     titleVisible: withVideo || textTranscript !== null,
     shot: v.shot || null,
+    window: v.window || null,
     title: v.title,
   };
 
@@ -250,7 +265,6 @@ export function viewerDocument(v) {
     <div class="v-head-text">
       <h1 class="n-title v-title">${v.title}</h1>
       <p class="v-meta n-muted">${metaParts.join(' · ')}</p>
-      ${goal ? html`<p class="v-goal v-print-only">${goal}</p>` : ''}
     </div>
     <div class="v-actions">
       ${copyForAi(slug, hasAi)}
@@ -313,10 +327,13 @@ export function viewerDocument(v) {
   </dialog>`;
 
   const body = html`<div class="v-page${withVideo ? '' : ' v-page-steps'}">
-  ${header}
+  ${header}${summaryHtml(v.summary)}
   ${main}
   <footer class="v-foot n-caption n-muted">Shared with Shuttle${v.link ? html`<span class="v-print-only v-foot-link"> · ${v.link}</span>` : ''}</footer>
 </div>
 ${dialog}`;
-  return documentHtml({ title: v.title, body, page: 'viewer' });
+  // For an agent that reads only the HTML: the same steps as text and as data, behind the same gate.
+  const head = html`${hasAi ? html`<link rel="alternate" type="text/markdown" href="/v/${slug}/ai.md" title="Text for AI">\n` : ''}${
+    panelOpts.hasPatternJson ? html`<link rel="alternate" type="application/json" href="/v/${slug}/pattern.json" title="Steps file">\n` : ''}`;
+  return documentHtml({ title: v.title, body, page: 'viewer', head });
 }

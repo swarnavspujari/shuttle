@@ -1,7 +1,7 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activeCueIndex, attachNarration, mapTranscript, searchTranscript, stitchSegments, toPlainText, toVtt, validateTranscript } from '../../../src/lib/transcript.js';
+import { activeCueIndex, attachNarration, hidePrivateText, mapTranscript, searchTranscript, stitchSegments, toPlainText, toVtt, validateTranscript } from '../../../src/lib/transcript.js';
 
 /** @param {number} n @param {number} startMs @param {[number, number, string][]} cues @param {string} [language] */
 const seg = (n, startMs, cues, language = 'en') => ({
@@ -269,4 +269,86 @@ test('attachNarration: steps the author moved are matched by their time, not the
   const r = attachNarration(steps, cuesOf([[2000, 'Early.'], [25_000, 'Middle.'], [59_000, 'Late.'], [63_000, 'After the end.'], [90_000, 'Far.']]));
   assert.deepEqual(r.said, ['Late. After the end.', 'Early.', 'Middle.']);
   assert.deepEqual(r.at, [1, 2, 0, 0, -1]);
+});
+
+// ---- spoken emails (narration only) ----
+
+/** @param {string} text @param {Record<string, any>} [o] */
+const saidOf = (text, o = {}) => attachNarration(stepsAt(10_000), cuesOf([[0, text]]), o).said[0];
+
+test('attachNarration: an email read out is hidden when emails are hidden', () => {
+  for (const [text, want] of [
+    ['For help, write to jane at example.com.', 'For help, write to [hidden].'],
+    ['For help, write to Jane at Example.com please.', 'For help, write to [hidden] please.'],
+    ['Type jane dot doe at example dot com here.', 'Type [hidden] here.'],
+    ['It is jane.doe at example.com.', 'It is [hidden].'],
+    ['It is jane underscore doe at mail dot example dot co dot uk, then Enter.', 'It is [hidden], then Enter.'],
+    ['It is jane22 at sign example.com.', 'It is [hidden].'],
+    ['It is jane @ example.com.', 'It is [hidden].'],
+    ['Write to support at example.com or info at example.com.', 'Write to [hidden] or [hidden].'],
+    // An ordinary word that is joined to another one with "dot" is part of an address.
+    ['It is look dot here at example.com.', 'It is [hidden].'],
+  ]) {
+    assert.equal(saidOf(/** @type {string} */ (text)), want);
+    assert.equal(saidOf(/** @type {string} */ (text), { hideEmails: false }), text, 'emails are not hidden: unchanged');
+  }
+});
+
+test('attachNarration: an email split between two cues of a step is hidden', () => {
+  assert.equal(attachNarration(stepsAt(10_000), cuesOf([[0, 'Write to jane at'], [2000, 'example.com now.']])).said[0], 'Write to [hidden] now.');
+});
+
+test('attachNarration: ordinary speech with "at" and an address is kept', () => {
+  for (const text of [
+    'Look at example.com first.',
+    'Sign in at example.com.',
+    'You find us at example.com.',
+    'The page is at example dot com.',
+    'I start at example.com and log in at app.example.com.',
+    'Create an account at example.com.',
+    'We meet at noon. Then we go on.',
+    'There is a typo at index.html.',
+    'The error is in line 4 at server.js.',
+    'It stops at 3.30 today.',
+    'Jane is at home. Example dot com is open.',
+  ]) assert.equal(saidOf(text), text);
+});
+
+test('hidePrivateText: a note that was typed is not read as speech', () => {
+  assert.equal(hidePrivateText('Write to jane at example.com.'), 'Write to jane at example.com.');
+});
+
+// ---- private words split between two steps ----
+
+/** @param {string} a @param {string} b @param {Record<string, any>} [o] Two cues, each on its own step. */
+const splitSaid = (a, b, o = {}) => attachNarration(stepsAt(5000, 20_000), cuesOf([[1000, a], [15_000, b]]), o).said;
+
+test('attachNarration: what is split between the cues of two steps is hidden in both', () => {
+  assert.deepEqual(splitSaid('My code is', '482913. Then go on.'), ['My code is', '[hidden]. Then go on.']);
+  assert.deepEqual(splitSaid('My code is 4829.', '13 and that is it.'), ['My code is [hidden]', '[hidden] and that is it.']);
+  assert.deepEqual(splitSaid('The card is 4242 4242.', '4242 4242, okay.'), ['The card is [hidden]', '[hidden], okay.']);
+  for (const [a, b, first, second] of /** @type {string[][]} */ ([
+    ['Write to jane', 'at example.com now.', 'Write to [hidden]', '[hidden] now.'],
+    ['Write to jane at', 'example.com now.', 'Write to [hidden]', '[hidden] now.'],
+    ['Write to jane at.', 'example.com now.', 'Write to [hidden]', '[hidden] now.'],
+    ['Write to jane dot', 'doe at example dot com now.', 'Write to [hidden]', '[hidden] now.'],
+    ['Write to jane at example', 'dot com now.', 'Write to [hidden]', '[hidden] now.'],
+  ])) {
+    assert.deepEqual(splitSaid(a ?? '', b ?? ''), [first, second]);
+    assert.deepEqual(splitSaid(a ?? '', b ?? '', { hideEmails: false }), [a, b]);
+  }
+  assert.deepEqual(splitSaid('This is Blue.', 'Falcon we start.', { words: ['blue falcon'] }), ['This is [hidden]', '[hidden] we start.']);
+  // Nothing private: nothing changes.
+  assert.deepEqual(splitSaid('Click Save.', 'At example.com you see 2024 rows.'), ['Click Save.', 'At example.com you see 2024 rows.']);
+  assert.deepEqual(splitSaid('There are 12', '34 rows.'), ['There are 12', '34 rows.']);
+});
+
+test('attachNarration: a spoken email with other letters, and with a first name', () => {
+  assert.equal(saidOf('Write to José at example.com.'), 'Write to [hidden].');
+  assert.equal(saidOf('Write to José at example.com.'), 'Write to [hidden].');
+  assert.equal(saidOf('Write to jörg dot müller at bücher dot de.'), 'Write to [hidden].');
+  assert.equal(saidOf('Write to Jane Doe at example.com.'), 'Write to [hidden].');
+  // Nothing tells this name from another word: a first name alone is no address.
+  assert.equal(saidOf('Write to jane doe at example.com.'), 'Write to jane [hidden].');
+  assert.equal(saidOf('Écoute at example.com.', { hideEmails: false }), 'Écoute at example.com.');
 });

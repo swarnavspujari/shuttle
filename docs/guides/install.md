@@ -14,7 +14,7 @@ The download link is the same for each version:
 `https://github.com/swarnavspujari/shuttle/releases/latest/download/shuttle.zip`. It always gives
 the newest release. The [release page](https://github.com/swarnavspujari/shuttle/releases/latest)
 has the release notes and the same file as `shuttle-<version>.zip` (for this release,
-`shuttle-0.3.0.zip`).
+`shuttle-0.3.1.zip`).
 
 ## Windows
 
@@ -39,9 +39,9 @@ same SHA-256 hash. The release notes show the hash, and `shuttle-<version>.zip.s
 - Mac and Linux: `shasum -a 256 shuttle.zip`
 - Windows (PowerShell): `Get-FileHash .\shuttle.zip -Algorithm SHA256`
 
-Versions 0.1.0, 0.2.0 and 0.3.0 were built on the maintainer's computer from the tagged commit, so they have no GitHub
+Versions 0.1.0, 0.2.0, 0.3.0 and 0.3.1 were built on the maintainer's computer from the tagged commit, so they have no GitHub
 build proof (`gh attestation verify` does not work for them). To check one another way, rebuild it:
-clone the repository, run `git checkout v0.3.0` (or `v0.2.0`, `v0.1.0`) and `node scripts/package.mjs` with the Node.js
+clone the repository, run `git checkout v0.3.1` (or an earlier tag) and `node scripts/package.mjs` with the Node.js
 version in `.nvmrc`, and compare the hash it prints.
 
 ## Set up your server

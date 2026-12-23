@@ -55,12 +55,18 @@ export const SECOND_COLORS = [
 /**
  * Records `seconds` of the test video in `page` (an extension page).
  * @param {Page} page
- * @param {{ seconds?: number, mimeType: string, width?: number, height?: number }} o
+ * @param {{ seconds?: number, mimeType: string, width?: number, height?: number, steady?: boolean }} o
+ *   `steady`: wait for the encoder before the colours start and keep each colour for a whole
+ *   second of the page's time, however busy the machine (see below). The file's seconds then do
+ *   not match the colours' numbers: the first colour lasts as long as the wait, so look the
+ *   colours up in the file. Without it the colours follow the clock from `recorder.start()`, which
+ *   on a busy machine puts the video up to a second ahead of the file's timeline, and skips a
+ *   colour when the page stalls.
  * @returns {Promise<{ base64: string, mimeType: string, durationMs: number, width: number, height: number }>}
  */
 export async function recordTestVideo(page, o) {
   return page.evaluate(
-    async ({ seconds, mimeType, width, height, colors }) => {
+    async ({ seconds, mimeType, width, height, colors, steady }) => {
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
@@ -80,27 +86,67 @@ export async function recordTestVideo(page, o) {
       /** @type {Blob[]} */
       const chunks = [];
       recorder.ondataavailable = (e) => chunks.push(e.data);
-      const draw = (/** @type {number} */ t) => {
-        const second = Math.min(Math.floor(t / 1000), colors.length - 1);
-        const [r, g, b] = /** @type {number[]} */ (colors[second]);
+      // Colour `second`, `t` ms into it.
+      const draw = (/** @type {number} */ second, /** @type {number} */ t) => {
+        const [r, g, b] = /** @type {number[]} */ (colors[Math.min(second, colors.length - 1)]);
         ctx.fillStyle = `rgb(${r},${g},${b})`;
         ctx.fillRect(0, 0, width, height);
         ctx.fillStyle = 'rgba(0,0,0,0.8)';
         ctx.font = `bold ${Math.round(height / 4)}px sans-serif`;
-        ctx.fillText(`${second}.${Math.floor((t % 1000) / 100)}`, 20, height - 20);
+        ctx.fillText(`${second}.${Math.floor(t / 100)}`, 20, height - 20);
       };
-      draw(0);
-      const started = performance.now();
-      recorder.start(1000);
-      await new Promise((resolve) => {
-        const tick = () => {
-          const t = performance.now() - started;
-          draw(t);
-          if (t >= seconds * 1000) resolve(undefined);
-          else requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      });
+      draw(0, 0);
+      const recordingStarted = performance.now();
+      if (steady) {
+        // The encoder takes a while to hand over its first frame (up to 3 s on a busy machine, MP4
+        // most), and the file's timeline starts there, not at `recorder.start()`. So the colours
+        // only start to change once data has come out: until then the first colour is held.
+        let warm = true;
+        recorder.addEventListener('dataavailable', (e) => { if (e.data.size > 0) warm = false; });
+        recorder.start(100);
+        const warmUntil = performance.now() + 5000;
+        // A canvas stream sends a frame only when the canvas is painted: keep painting.
+        await new Promise((resolve) => {
+          const hold = () => {
+            draw(0, 0);
+            if (!warm || performance.now() > warmUntil) resolve(undefined);
+            else requestAnimationFrame(hold);
+          };
+          requestAnimationFrame(hold);
+        });
+        // Each colour is shown for a second, counted from when it was first painted, so a stalled
+        // page makes a colour longer and never skips one.
+        let second = 0;
+        let since = performance.now();
+        await new Promise((resolve) => {
+          const tick = () => {
+            const now = performance.now();
+            if (now - since >= 1000) {
+              second += 1;
+              since = now;
+            }
+            if (second >= seconds) {
+              resolve(undefined);
+              return;
+            }
+            draw(second, now - since);
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+      } else {
+        const started = performance.now();
+        recorder.start(1000);
+        await new Promise((resolve) => {
+          const tick = () => {
+            const t = performance.now() - started;
+            draw(Math.floor(t / 1000), t % 1000);
+            if (t >= seconds * 1000) resolve(undefined);
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+      }
       const stopped = new Promise((resolve) => (recorder.onstop = resolve));
       recorder.stop();
       await stopped;
@@ -113,7 +159,8 @@ export async function recordTestVideo(page, o) {
       for (let i = 0; i < bytes.length; i += 0x8000) {
         binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
       }
-      return { base64: btoa(binary), mimeType: blob.type, durationMs: seconds * 1000, width, height };
+      // `durationMs`: the colours' seconds; with `steady` the whole recording, which is longer.
+      return { base64: btoa(binary), mimeType: blob.type, durationMs: steady ? Math.round(performance.now() - recordingStarted) : seconds * 1000, width, height };
     },
     {
       seconds: o.seconds ?? 6,
@@ -121,6 +168,7 @@ export async function recordTestVideo(page, o) {
       width: o.width ?? 640,
       height: o.height ?? 360,
       colors: SECOND_COLORS,
+      steady: o.steady ?? false,
     },
   );
 }

@@ -20,7 +20,7 @@ import {
   startRecording,
 } from './record.js';
 import { frameHello, frameLayout, isTabSession, mountUi, openReview, setBadge, unmountUi, updateUi } from './ui.js';
-import { checkStep, onStepEvent, onStepPreshot, startSteps, stopSteps } from './steps.js';
+import { checkStep, drainSteps, onStepEvent, onStepLeft, onStepPreshot, startSteps, stopSteps } from './steps.js';
 
 /** @typedef {import('../shared/types.js').RecState} RecState */
 
@@ -103,6 +103,8 @@ async function handle(msg, sender) {
     case MSG.REC_STATE:
       stateChain = stateChain.then(() => applyRecState(msg['state'])).catch(() => undefined);
       await stateChain;
+      // Stop waits for this answer: the steps made before it are on their way to the recorder first.
+      if (msg['state']?.state === 'stopping' && msg['state'].captureSteps) await drainSteps();
       return {};
     case MSG.PROGRESS:
       await applyProgress(msg['videoId'], msg['progress']);
@@ -111,6 +113,8 @@ async function handle(msg, sender) {
       return onStepEvent(/** @type {any} */ (msg), sender);
     case MSG.STEP_PRESHOT:
       return onStepPreshot(/** @type {any} */ (msg), sender);
+    case MSG.STEP_LEFT:
+      return onStepLeft(/** @type {any} */ (msg));
     case MSG.CHECK_STEP:
       return checkStep(/** @type {any} */ (msg));
     case MSG.INJECT_UI: {
@@ -200,6 +204,10 @@ chrome.runtime.onInstalled.addListener((details) => {
     void chrome.tabs.create({ url: chrome.runtime.getURL(PATHS.welcome) });
   } else if (details.reason === 'update') {
     // The "hide emails" copy for the offscreen document (written on settings saves only before 0.3).
-    void migrateSettings().catch(() => undefined);
+    // Then what an older version left unsent (0.3.0 did not send steps after Stop) goes out now.
+    void migrateSettings()
+      .catch(() => undefined)
+      .then(() => recoverIfNeeded())
+      .catch(() => undefined);
   }
 });

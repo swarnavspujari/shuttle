@@ -96,7 +96,8 @@ export function hasStoredWork(videos, jobs) {
     const edits =
       v.kind === 'video' && v.editsVersion !== v.finalEditsVersion && (hasChanges(v.edits) || v.finalEditsVersion > 0) && !renderFailed;
     const remote = /** @type {any} */ (v.remote);
-    const unsent = remote !== null && remote !== undefined && (v.sentPatternVersion !== v.patternVersion || remote.sentTitle !== v.title);
+    // A link that is off gets nothing by itself.
+    const unsent = remote !== null && remote !== undefined && !remote.revoked && (v.sentPatternVersion !== v.patternVersion || remote.sentTitle !== v.title);
     return edits || unsent;
   });
 }

@@ -1,7 +1,7 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { elapsedMs, getProgress, getRecState, onProgress, onRecState } from '../../src/shared/state.js';
+import { activeAtMs, elapsedMs, getProgress, getRecState, onProgress, onRecState, stepTimes } from '../../src/shared/state.js';
 
 /** @typedef {(changes: Record<string, { oldValue?: any, newValue?: any }>, area: string) => void} ChangeListener */
 
@@ -91,4 +91,23 @@ test('onProgress reports only changes of that video', () => {
   assert.deepEqual(seen, [{ n: 1 }, { n: 2 }, null]);
   stop();
   assert.equal(fake.listeners.size, 0);
+});
+
+test('activeAtMs: a wall-clock moment on the recording clock, across pauses', () => {
+  // Started at 1000, paused at 6000 (5 s in), resumed at 20 000.
+  const runs = [{ at: 1000, activeMs: 0 }, { at: 20_000, activeMs: 5000 }];
+  assert.equal(activeAtMs(runs, 4000), 3000);
+  assert.equal(activeAtMs(runs, 22_000), 7000);
+  assert.equal(activeAtMs(runs, 12_000), 5000, 'while paused: the moment of the pause');
+  assert.equal(activeAtMs(runs, 500), 0, 'before the start');
+  assert.equal(activeAtMs([], 500), 0);
+});
+
+test('stepTimes: only the shown time is moved behind the step before, never the moment a cut is compared with', () => {
+  const o = { nowMs: 9000, prevMs: 6000, activeAt: (/** @type {number} */ at) => at - 100_000 };
+  // Typed 4 to 5 s; another step was stored at 6 s; the field was left at 9 s.
+  assert.deepEqual(stepTimes({ typed: true, atMs: 104_000, doneAtMs: 105_000 }, o), { timestampMs: 6000, doneMs: 5000, leftMs: 9000 });
+  assert.deepEqual(stepTimes({ typed: true, atMs: 107_000, doneAtMs: 108_000 }, o), { timestampMs: 7000, doneMs: 8000, leftMs: 9000 });
+  assert.deepEqual(stepTimes({ typed: false, atMs: 108_400 }, o), { timestampMs: 9000, doneMs: 8400 });
+  assert.deepEqual(stepTimes({ typed: true, atMs: 190_000 }, o), { timestampMs: 9000, doneMs: 9000, leftMs: 9000 });
 });

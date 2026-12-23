@@ -327,6 +327,23 @@ test('following a link gives a click, and the next page a navigate step (S-11 AC
   expect(clicks[0].target).toMatchObject({ role: 'link', name: 'Go to the next page' });
 });
 
+test('Enter on a link asks for its picture before the step, so it is taken before the next page opens', async ({
+  h,
+  page,
+}) => {
+  await openAndCapture(h, page, 'bucket.html');
+  await page.getByRole('link', { name: 'Go to the next page' }).focus();
+  // Space scrolls the page on a link: no picture.
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Enter');
+  await page.waitForURL(/nav-b\.html$/);
+  await actions(h.sw, 1);
+  const sent = (await messages(h.sw))
+    .map((m) => (m.msg?.type === 'sw/step-event' ? m.msg.event.action : m.msg?.type))
+    .filter((t) => t === 'sw/step-preshot' || t === 'click');
+  expect(sent).toEqual(['sw/step-preshot', 'click']);
+});
+
 test('clicks on Shuttle controls are never steps, and the page DOM only gains the host (S-11 AC3, AC6)', async ({
   h,
   page,

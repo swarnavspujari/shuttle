@@ -194,8 +194,9 @@ export async function savePatternFolder(video, transcript) {
       ),
     ];
     for (const [i, step] of listed.entries()) {
-      if (!step.shotFile) continue;
-      const shot = await opfs.getFile(video.id, `steps/${step.shotFile}`);
+      const file = patterns.pictureOf(video, step);
+      if (!file) continue;
+      const shot = await opfs.getFile(video.id, `steps/${file}`);
       if (shot) results.push(await download(shot, `${dir}/${patterns.screenshotName(i + 1)}`));
     }
     return results.every(Boolean);

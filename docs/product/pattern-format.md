@@ -44,7 +44,7 @@ them as files. Units: CSS px for geometry, ms for times, UTC ISO 8601 for dates.
 | `index` | integer | 1-based, renumbered after reorder/delete |
 | `id` | string | `s_` + 10 base64url chars; stable across reorder (screenshots are named by position at save time, see 3) |
 | `action` | Action | `click`, `type`, `select`, `check`, `uncheck`, `press`, `navigate` |
-| `timestampMs` | integer | ms since the session started, excluding paused time (original timeline) |
+| `timestampMs` | integer | ms since the session started, excluding paused time (original timeline). `type`: when typing (or a paste) in the field began, not when the field was left |
 | `videoMs` | integer \| `null` | the same moment in the edited video; `null` for steps-only. A step recorded inside a trimmed or cut part is left out of the Pattern (its value, address and screenshot are not published) |
 | `page` | `{ url, urlPattern, title }` | the page before the action; `url` max 2 048 chars with secret query values removed (3.3) |
 | `frame` | `null` \| `{ url: string, selectors: Selector[] }[]` | path of iframes from the top page to the target's frame, outermost first; `null` for the top frame |
@@ -228,10 +228,19 @@ The same check runs on `target.name`, `target.text` and `page.title`.
 `src/lib/transcript.js`: `redactText` with the user's "hide emails" and "also hide" settings, which
 hides card numbers, tokens, emails and custom words, plus a 4–8 digit number after "code", "OTP",
 "PIN", "passcode" or "verification", for example "my code is 482913"). A text that is private as a
-whole, or that holds a custom word, becomes `[hidden]` whole. `said` is hidden after the cues of a
-step are joined (so a card number split between two cues is caught). The note and heading stored on
+whole, or that holds a custom word, becomes `[hidden]` whole. In the narration, codes,
+card numbers, spoken emails and custom phrases are looked for in all cues together, before the cues are
+given to the steps: "my code is", a pause, "482913" is hidden also when the two halves go to two steps. The note and heading stored on
 this computer stay as the author typed them, and the review page warns when a note would be changed.
-Spoken forms the rules cannot know (an email read out as "jo at example dot com") are not caught.
+In `said` only, and only when emails are hidden, an email that was read out is hidden too: "jane at
+example.com", "jane dot doe at example dot com", "jane at sign example.com". One plain word before
+"at" can be a name or ordinary speech, so it is hidden unless it is on a list of words people say there
+("look at example.com", "sign in at example.com", "an account at example.com" stay) or the address is a
+file name ("server.js"). So "meet Jane at example.com" is hidden although it is no email, and an
+address whose first part is a listed word ("login at example.com") is not. An email without a domain
+ending ("jane at gmail") or spelled out letter by letter is not caught. Letters of any alphabet count
+("José at example.com"). A capitalised first name goes with a capitalised name ("Jane Doe at example.com");
+in "jane doe at example.com" the word "jane" stays, because nothing tells it from any other word.
 When the "hide" settings change, the Pattern files already on the server are sent again.
 
 **The raw speech is not hidden.** `transcript.json`, `captions.vtt` and the `## Transcript` lines of
@@ -263,14 +272,44 @@ encodings are decoded before the checks. Applied to `page.url`, `after.url`, `st
      Measured on four 1920x1080 SOP captures (`bench/REPORT.md`): 92.7 KiB per picture at 0.82
      (luma SSIM 0.9962 against a PNG of the same capture). Quality 0.77 gives 82.4 KiB (-11%, SSIM
      0.9927) and 0.72 gives 76.9 KiB (-17%, 0.9900), both short of the 20% saving within an SSIM loss
-     of 0.005, so 0.82 stays. Lossless WebP is 342 KiB, and Chrome 158 cannot encode AVIF from a canvas.
+     of 0.005, so 0.82 stays. A reading test on 16 captures (tables, 10 to 12 px and light grey text,
+     coloured buttons, dark, code, photo; pixel ratio 1 and 2) agrees: 0.77 is 12.6% smaller, but gave
+     57 wrong characters of 1,424 against 56, the extra one in 10 px light grey text.
+     Lossless WebP is 342 KiB, and Chrome 158 cannot encode AVIF from a canvas.
 - "Hide more" (author): same blur on drawn rectangles; the result replaces the file.
 - A link, a submit button, or Enter in a form's field can open the next page before a picture is
-  possible: for these the top page sends `sw/step-preshot` at `pointerdown` (or the Enter `keydown`)
-  with its blur worked out then; the picture is taken at once and given to the step it makes (and
-  the typing it ends), with Shuttle's frames painted over in the colour around them. It is kept
-  only when that page is still there after the picture, or the page that replaced it had not
-  painted yet; otherwise the step has no picture (`noPicture`).
+  possible: for these the top page sends `sw/step-preshot` at `pointerdown` (or the `keydown` of
+  Enter, also on a link or submit button, and of Space on a submit button) with its blur worked out
+  then; the picture is taken at once and given to the step it makes (and the typing it ends), with
+  Shuttle's frames painted over in the colour around them. It is not
+  taken when the page scrolled, changed its address, or added, removed or moved a private field in the
+  last 100 ms (the screen may be behind). A part of the page that scrolls by itself counts only when it
+  moves a private field.
+- **A picture is kept only when its page did not change around it.** Before and after every picture
+  (preshot or not) the top page reports the same four things, and all must be equal: the private
+  rectangles, the window size, the page (the document and a count of its address changes), and a count
+  of changes: a field or frame added, removed or given another `type`, and every move of a private
+  field or a frame (shown and hidden count as moves). Moves are found by looking at the rectangles
+  again after every restyle (`class`, `style`, `hidden`, `open`) of an element that is or holds one, and
+  in every frame for 3 s after a blur was worked out or after such a restyle. The first look comes after
+  the script and before the page is painted, the others see transitions and animations, so a restyle
+  that moves nothing (a class for the focus, a style set on `<html>` in every frame) costs no picture,
+  and one that moves a private field for a moment is still seen. This covers a view of a single-page app that
+  opens or scrolls in between, with or without a new address, and a field that comes and goes. A
+  preshot whose page was replaced meanwhile also needs that page's last report, sent as it goes away
+  (`sw/step-left`), and that the next page had not painted yet.
+- A dropped preshot leaves the step to an ordinary picture with a new blur, but never one of another
+  document, nor (for a click or key that asked for a preshot) of another address: then the step has
+  no picture (`noPicture`). So Enter on a link of a single-page app that changes the address at once
+  has none; the page is gone before any picture is possible.
+- An ordinary picture that was dropped because the page changed around it is taken once more, of the same
+  address only, unless another step waits for its picture. Dropped pictures count in Chrome's limit of 2
+  a second: the next one waits for its turn instead of being refused.
+- A step under 500 ms after a picture reuses it only on the same page (document and address).
+- No picture is taken while the page is zoomed in with a pinch (the capture shows a part of the window
+  enlarged), nor when more than 500 private rectangles are in view. The browser's own zoom is fine.
+- A same-origin frame that is scaled, turned, mirrored or zoomed, itself or by an element around it, is
+  blurred as a whole, like a frame of another origin.
 - Shuttle's own pill and bubble are never in screenshots: the service worker has the page host
   hide them for the moment of the capture (`page/ui-shot`), in every kind of session.
 - Naming: `steps/step-{nn}.webp` where `nn` is `index` zero-padded to 2 digits (`step-01`,
@@ -290,7 +329,9 @@ Sections, in order (omit a section when it would be empty):
    same task for the user.` (steps-only and no-steps variants: `… ({n} steps).` / for a video without
    steps: `# Video: {title}` and `A video recorded with Shuttle on {date} ({duration}).`)
 3. Facts block (one `Key: value` per line): `Goal:`, `Start at:` (startUrl), `Done when:`
-   (expectedResult), `Video:` (link), `Machine-readable steps:` (`{link}/pattern.json`), each only
+   (expectedResult), `Recorded in:` (`{browser}, {width} x {height} window, Shuttle {version}`, without
+   the parts not known; 1280 x 720 at ratio 1 is left out, because `buildPattern` also writes that when no
+   window size was recorded), `Video:` (link), `Machine-readable steps:` (`{link}/pattern.json`), each only
    when known. When the link needs a password (`locked`), an agent cannot open anything behind it:
    `Video: {link} (needs a password; it is for the user to watch)` and no `Machine-readable steps:`.
 4. `Before you start:` list: the preconditions, then one line per hidden value: `- You will need
@@ -576,6 +617,7 @@ A step-by-step guide recorded with Shuttle on 13 Dec 2026 (6 steps). Follow it t
 Goal: Create an R2 storage bucket named "team-videos" in the Cloudflare dashboard.
 Start at: https://dash.cloudflare.com/login
 Done when: The "team-videos | R2 | Cloudflare" page opens (https://dash.cloudflare.com/*/r2/default/buckets/team-videos).
+Recorded in: Chrome 131, 1440 x 900 window, Shuttle 0.1.0
 Video: https://shuttle.acme.workers.dev/v/Q2xhdWRlRm9sbG93c1N0ZXBz
 Machine-readable steps: https://shuttle.acme.workers.dev/v/Q2xhdWRlRm9sbG93c1N0ZXBz/pattern.json
 

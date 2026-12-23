@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Single-page app</title>
+<style>
+  body { margin: 0; font: 16px system-ui, sans-serif; height: 1600px; background: rgb(240, 200, 80); }
+  body.b { background: rgb(40, 90, 200); }
+  /* A private field: wide stripes, so a picture where it is not blurred is easy to tell. */
+  .private { position: absolute; width: 320px; height: 48px; box-sizing: border-box; border: 0; background: repeating-linear-gradient(90deg, #f0f 0 8px, #0f0 8px 16px); }
+  main { position: absolute; top: 160px; left: 40px; }
+  main > * { display: block; margin: 0 0 24px; }
+</style>
+</head>
+<body>
+<script>
+  // ?url=0: a view changes without its address. ?change=scroll|late: what an action does instead of
+  // opening view B: the page scrolls, or a private field appears 15 ms later.
+  const params = new URLSearchParams(location.search);
+  const field = (left, top) => {
+    const el = document.createElement('input');
+    el.type = 'password';
+    el.value = 'hunter22secret';
+    el.className = 'private';
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+    return el;
+  };
+  function show(view, address = params.get('url') !== '0') {
+    document.body.className = view;
+    document.body.replaceChildren();
+    if (view === 'b') {
+      document.body.append(field(700, 420));
+      if (address) history.pushState(null, '', '/pages/spa-b.html');
+      return;
+    }
+    document.body.append(field(700, 60));
+    const main = document.createElement('main');
+    main.innerHTML = '<a id="link" href="/pages/spa-b.html">Open view B</a><form><input id="q" aria-label="Search"><button id="send">Send</button></form><input id="stay" aria-label="Filter"><button id="plain" type="button">Refresh</button><input id="find" aria-label="Find">';
+    document.body.append(main);
+    const go = (e) => {
+      e.preventDefault();
+      if (params.get('change') === 'scroll') scrollTo(0, 40);
+      else if (params.get('change') === 'late') setTimeout(() => document.body.append(field(700, 420)), 15);
+      else show('b');
+    };
+    main.querySelector('#link').addEventListener('click', go);
+    main.querySelector('form').addEventListener('submit', go);
+    // A search box without a form: the page opens the results at `keydown`.
+    main.querySelector('#find').addEventListener('keydown', (e) => { if (e.key === 'Enter') show('b'); });
+    main.querySelector('#stay').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+    if (address) history.replaceState(null, '', location.pathname.replace('spa-b', 'spa') + location.search);
+  }
+  window.showA = () => { scrollTo(0, 0); show('a'); };
+  show('a', false);
+</script>
+</body>
+</html>

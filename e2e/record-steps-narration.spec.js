@@ -77,10 +77,7 @@ test('narrated steps: segments on the active clock, transcript sent, no media an
     const wallMs = Date.now() - wallStart;
 
     await pollUntil(
-      async () => {
-        await ask(popup, 'sw', 'sw/kick', { videoId });
-        return server.videos.get(videoId)?.files.has('transcript.json');
-      },
+      () => server.videos.get(videoId)?.files.has('transcript.json'),
       { timeoutMs: 30_000, intervalMs: 1000, message: 'the transcript on the server' },
     );
     const v = /** @type {import('./fake-server.mjs').FakeVideo} */ (server.videos.get(videoId));
@@ -156,7 +153,6 @@ test('narrated steps recorded while the server is unreachable are sent, with the
     let jobs = '';
     await pollUntil(
       async () => {
-        await ask(popup, 'sw', 'sw/kick', { videoId });
         jobs = await popup.evaluate(async () => JSON.stringify((await (await import(chrome.runtime.getURL('src/store/db.js'))).listJobs()).map((/** @type {any} */ j) => [j.type, j.state, j.error?.code])));
         const v = server.videos.get(videoId);
         return Boolean(v?.files.has('transcript.json') && v.files.has('pattern.json'));
@@ -212,10 +208,7 @@ test('narrated steps survive the document dying mid-capture: the parts that reac
     }, { message: 'recovered record' });
     expect(rec.durationMs).toBeGreaterThan(2000);
     await pollUntil(
-      async () => {
-        await ask(popup, 'sw', 'sw/kick', { videoId });
-        return server.videos.get(videoId)?.files.has('transcript.json');
-      },
+      () => server.videos.get(videoId)?.files.has('transcript.json'),
       { timeoutMs: 30_000, intervalMs: 1000, message: 'the transcript after recovery' },
     );
     const v = /** @type {import('./fake-server.mjs').FakeVideo} */ (server.videos.get(videoId));
@@ -273,10 +266,7 @@ test('a part stored just before the document died, with its transcribe job never
     await ask(popup, 'sw', 'sw/ensure-offscreen');
     await pollUntil(async () => ((await videoRecord(popup, videoId))?.state === 'recovered' ? true : null), { message: 'recovered record' });
     await pollUntil(
-      async () => {
-        await ask(popup, 'sw', 'sw/kick', { videoId });
-        return server.videos.get(videoId)?.files.has('transcript.json');
-      },
+      () => server.videos.get(videoId)?.files.has('transcript.json'),
       { timeoutMs: 30_000, intervalMs: 1000, message: 'the transcript after recovery' },
     );
     const v = /** @type {import('./fake-server.mjs').FakeVideo} */ (server.videos.get(videoId));
@@ -324,10 +314,7 @@ test('stopped while paused: the transcript is still sent (the last part finished
     await ask(popup, 'offscreen', 'off/command', { sessionId, command: 'stop', reason: 'stopped' });
     await waitForRec(popup, (r) => r === null, 'idle');
     await pollUntil(
-      async () => {
-        await ask(popup, 'sw', 'sw/kick', { videoId });
-        return server.videos.get(videoId)?.files.has('transcript.json');
-      },
+      () => server.videos.get(videoId)?.files.has('transcript.json'),
       { timeoutMs: 30_000, intervalMs: 1000, message: 'the transcript after Stop while paused' },
     );
     expect(server.videos.get(videoId)?.files.get('captions.vtt')?.toString('utf8')).toContain('Narration part 0');

@@ -5,7 +5,7 @@
  * textContent and createTextNode only (the page's CSP also turns on Trusted Types with no
  * policy, so a sink would throw). Talks only to its own server.
  *
- * Exports the password helpers for tests; the browser runs `init()` when loaded as a module.
+ * Exports the password helpers and the crop maths for tests; the browser runs `init()` when loaded as a module.
  * The video player (controls, scrub bar, keys) is player.js.
  */
 import { clock, failurePlan, initPlayer, isChromium, playbackPlan, reloadOutcome } from './player.js';
@@ -55,6 +55,162 @@ export async function deriveKey(password, saltB64, iterations, subtle = crypto.s
 /** "0:07", "1:02:03". @param {number} ms */
 export function formatTime(ms) {
   return clock(ms / 1000);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The printout's zoomed crop (screens.md 12.1). Paper sizes are CSS px (96 to the inch).
+
+/** The room for pictures in a step on A4 with 12 mm margins (Letter has 22 px more). */
+const PRINT_WIDTH = 636;
+/** The tallest full picture with no crop beside it: `max-height: 95mm` in viewer.css. */
+const PRINT_MAX_HEIGHT = 359;
+/** Printed px per CSS px of the recorded page: 12 px text prints at 7.9 pt, 11 px at 7.2 pt. */
+const ZOOM = 0.875;
+/** Page kept around the element on each side (the ring takes 7), and the space between the pictures. */
+const AROUND = 16;
+const GAP = 8;
+
+/** Window widths seen on common screens, tried when the recorded window's own width does not fit. */
+const COMMON_WIDTHS = [1680, 1707, 1728, 1792, 1920, 2048, 2194, 2560, 2880, 3072, 3440, 3840];
+/** Chrome's zoom levels: it keeps one for each site, so a later step can be on another. */
+const ZOOM_LEVELS = [0.5, 0.67, 0.75, 0.8, 0.9, 1.1, 1.25, 1.5, 1.75, 2];
+
+/**
+ * The window widths (CSS px) the picture may show, the likely ones first. A picture is stored at CSS
+ * size, at most 1600 px wide and smaller when the page was zoomed out, so its own width does not say
+ * how wide the window was: `findPictureWidth` checks each against the ring in the picture.
+ * @param {number} win the window width of step 1
+ * @param {number} natural the picture's own width in px
+ * @returns {number[]}
+ */
+export function widthCandidates(win, natural) {
+  const all = [win, natural, ...ZOOM_LEVELS.flatMap((z) => [win / z, win * z]), ...COMMON_WIDTHS];
+  return all.map(Math.round).filter((w, i, list) => w >= natural - 2 && list.indexOf(w) === i);
+}
+
+/**
+ * How well the ring Shuttle draws around the element (pattern-format.md 3.4: a 3 CSS px line of
+ * #2357c4, 4 px outside the box, with a 1 px white halo on both sides) is where the scale puts it.
+ * Each side in the picture is looked at in 9 places: a thin line of the ring's hue with something
+ * lighter right beside it and no more of that blue on either side, which a blue button or panel is not.
+ * @param {{ data: Uint8ClampedArray, width: number, height: number }} px the picture
+ * @param {{ x: number, y: number, width: number, height: number }} box the element, CSS px
+ * @param {number} scale picture px per CSS px
+ * @returns {number} the share of the places that match, or 0 when a side does not or fewer than two are in the picture
+ */
+export function ringMatch(px, box, scale) {
+  /** @param {number} x @param {number} y @returns {number[]|null} */
+  const at = (x, y) => {
+    if (x < 0 || y < 0 || x >= px.width || y >= px.height) return null;
+    const i = (y * px.width + x) * 4;
+    return [px.data[i], px.data[i + 1], px.data[i + 2]];
+  };
+  const light = (/** @type {number[]} */ c) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+  /** #2357c4 or a blend of it with white, grey or black. @param {number[]} c */
+  const ringBlue = ([r, g, b]) => b - r >= 45 && (g - r) / (b - r) > 0.05 && (g - r) / (b - r) < 0.62;
+  const reach = Math.ceil(3 * scale) + 1;
+
+  let sides = 0;
+  let hits = 0;
+  for (const [along, across, length, end, line, out] of /** @type {const} */ ([
+    ['x', 'y', box.width, px.width, box.y - 4, -1],
+    ['x', 'y', box.width, px.width, box.y + box.height + 4, 1],
+    ['y', 'x', box.height, px.height, box.x - 4, -1],
+    ['y', 'x', box.height, px.height, box.x + box.width + 4, 1],
+  ])) {
+    const middle = Math.floor(line * scale);
+    const from = Math.max(0, box[along] * scale);
+    const to = Math.min(end - 1, (box[along] + length) * scale);
+    if (middle < 0 || middle >= px[across === 'x' ? 'width' : 'height'] || to - from < 4) continue;
+    let found = 0;
+    for (let i = 1; i <= 9; i++) {
+      const p = Math.round(from + ((to - from) * i) / 10);
+      const pixel = (/** @type {number} */ q) => (along === 'x' ? at(p, q) : at(q, p));
+      /** @type {{ q: number, l: number }|null} */
+      let best = null;
+      for (const q of [middle, middle - 1, middle + 1]) {
+        const c = pixel(q);
+        if (c && ringBlue(c) && (!best || light(c) < best.l)) best = { q, l: light(c) };
+      }
+      if (!best) continue;
+      const { q, l } = best;
+      /** 2: lighter beside the line (the halo), 1: another colour, 0: more of the same blue. */
+      const beside = (/** @type {number} */ dir) => {
+        let seen = 0;
+        for (let d = 1; d <= reach; d++) {
+          const c = pixel(q + dir * d);
+          if (!c || light(c) >= l + 30) return 2;
+          if (!ringBlue(c)) seen = 1;
+        }
+        return seen;
+      };
+      // A thin halo can be lost on one side when a wide window was scaled down.
+      const [a, b] = [beside(out), beside(-out)];
+      if (a && b && a + b > 2) found++;
+    }
+    if (found < 7) return 0;
+    sides++;
+    hits += found;
+  }
+  return sides >= 2 ? hits / (sides * 9) : 0;
+}
+
+/**
+ * The CSS width of the page in the picture: the one candidate whose ring is there. Null when none is,
+ * or when two that would put the element in different places are.
+ * @param {{ data: Uint8ClampedArray, width: number, height: number }} px
+ * @param {{ x: number, y: number, width: number, height: number }} box
+ * @param {number} win the window width of step 1
+ * @returns {number|null}
+ */
+export function findPictureWidth(px, box, win) {
+  const found = widthCandidates(win, px.width)
+    .map((w) => ({ w, match: ringMatch(px, box, px.width / w) }))
+    .filter((c) => c.match > 0)
+    .sort((a, b) => b.match - a.match);
+  if (found.length === 0) return null;
+  const far = Math.max(Math.abs(box.x), Math.abs(box.y), box.x + box.width, box.y + box.height);
+  const place = (/** @type {number} */ w) => (far * px.width) / w;
+  return found.every((c) => Math.abs(place(c.w) - place(found[0].w)) <= 4) ? found[0].w : null;
+}
+
+/**
+ * The crop for one step: which part of the page to show and how big to print it, beside the full
+ * picture or, for a wide element, under it. Null when a crop would add nothing: the element is
+ * outside the picture or covers half of it, or the full picture prints at a readable size anyway.
+ * @param {{ x: number, y: number, width: number, height: number }} box the element, CSS px of the page
+ * @param {{ width: number, height: number }} view the part of the page in the picture, CSS px
+ * @returns {{ under: boolean, full: { width: number, height: number }, out: { width: number, height: number },
+ *   region: { x: number, y: number, width: number, height: number } }|null}
+ */
+export function zoomPlan(box, view) {
+  const x0 = Math.max(0, box.x);
+  const y0 = Math.max(0, box.y);
+  const w = Math.min(view.width, box.x + box.width) - x0;
+  const h = Math.min(view.height, box.y + box.height) - y0;
+  if (!(w > 0 && h > 0) || w * h >= (view.width * view.height) / 2) return null;
+  if (Math.min(PRINT_WIDTH / view.width, PRINT_MAX_HEIGHT / view.height) >= ZOOM) return null;
+
+  const needW = (w + 2 * AROUND) * ZOOM;
+  const needH = (h + 2 * AROUND) * ZOOM;
+  const ratio = view.width / view.height;
+  // Beside: the full picture gives way (300 to 240 px) to a wider element before the crop goes under.
+  const besideW = Math.min(300, 265 * ratio, Math.max(240, PRINT_WIDTH - GAP - needW));
+  const under = needW > PRINT_WIDTH - GAP - besideW;
+  const fullW = under ? Math.min(PRINT_WIDTH, 227 * ratio) : besideW;
+  const full = { width: fullW, height: fullW / ratio };
+  const outW = Math.min(under ? PRINT_WIDTH : PRINT_WIDTH - GAP - fullW, view.width * ZOOM);
+  const outH = Math.min(under ? Math.min(210, Math.max(140, needH)) : Math.min(300, Math.max(150, full.height, needH)), view.height * ZOOM);
+  const region = { width: outW / ZOOM, height: outH / ZOOM };
+  /** Centred on the element, or from its start when it is longer than the crop; inside the picture. */
+  const place = (/** @type {number} */ from, /** @type {number} */ size, /** @type {number} */ room, /** @type {number} */ all) =>
+    Math.max(0, Math.min(all - room, size + 2 * AROUND > room ? from - AROUND : from + size / 2 - room / 2));
+  return {
+    under,
+    full,
+    out: { width: outW, height: outH },
+    region: { x: place(x0, w, region.width, view.width), y: place(y0, h, region.height, view.height), ...region },
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -492,17 +648,81 @@ function imagesLoaded(imgs, ms) {
   return Promise.race([Promise.all(pending), new Promise((resolve) => setTimeout(resolve, ms))]);
 }
 
+/** @type {CanvasRenderingContext2D|null} */
+let reader = null;
+
+/**
+ * The pixels of a loaded picture (from this server, so a canvas may be read), or null.
+ * @param {HTMLImageElement} img
+ */
+function pixelsOf(img) {
+  try {
+    reader ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    if (!reader) return null;
+    reader.canvas.width = img.naturalWidth;
+    reader.canvas.height = img.naturalHeight;
+    reader.drawImage(img, 0, 0);
+    return reader.getImageData(0, 0, img.naturalWidth, img.naturalHeight);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Adds the zoomed crop to a step's picture: the same image again, moved and scaled inside a box
+ * that hides the rest (viewer.css shows it in print only). Nothing until the picture is here, or
+ * when the ring in it is not where the element should be.
+ * @param {HTMLElement} link the picture's link
+ * @param {number} win the window width of step 1
+ */
+function addZoom(link, win) {
+  const img = /** @type {HTMLImageElement|null} */ ($('img', link));
+  const [x, y, width, height] = (link.dataset.box || '').split(' ').map(Number);
+  if (!img || !img.complete || !(img.naturalWidth > 0) || $('.v-zoom', link)) return;
+  const px = pixelsOf(img);
+  const cssWidth = px && findPictureWidth(px, { x, y, width, height }, win);
+  if (!cssWidth) return;
+  const view = { width: cssWidth, height: (img.naturalHeight * cssWidth) / img.naturalWidth };
+  const plan = zoomPlan({ x, y, width, height }, view);
+  if (!plan) return;
+  const box = document.createElement('span');
+  box.className = 'v-zoom';
+  box.setAttribute('aria-hidden', 'true');
+  const copy = document.createElement('img');
+  copy.alt = '';
+  copy.src = img.src;
+  const { region, out } = plan;
+  box.style.width = `${out.width}px`;
+  box.style.aspectRatio = `${out.width} / ${out.height}`;
+  copy.style.width = `${(view.width / region.width) * 100}%`;
+  copy.style.height = `${(view.height / region.height) * 100}%`;
+  copy.style.left = `${(-region.x / region.width) * 100}%`;
+  copy.style.top = `${(-region.y / region.height) * 100}%`;
+  box.append(copy);
+  link.append(box);
+  link.style.setProperty('--full-width', `${plan.full.width}px`);
+  link.classList.add('has-zoom');
+}
+
+/** @param {HTMLElement} link */
+function removeZoom(link) {
+  $('.v-zoom', link)?.remove();
+  link.classList.remove('has-zoom');
+  link.style.removeProperty('--full-width');
+}
+
 /**
  * "Print or save as PDF". The printout needs every picture and the steps, so before it starts
  * (this button, or the browser's own Print) pictures that wait to be scrolled to load now and the
- * hidden steps tab shows; both are put back afterwards.
+ * hidden steps tab shows, and each picture gets its zoomed crop; all of it is put back afterwards.
  */
 function initPrint() {
   /** @type {(() => void)[]} */
   const restore = [];
   let prepared = false;
   /** @returns {HTMLImageElement[]} the pictures of the steps */
-  const stepImages = () => /** @type {HTMLImageElement[]} */ ($$('[data-steps] img'));
+  const stepImages = () => /** @type {HTMLImageElement[]} */ ($$('.v-shot > img'));
+  const win = Number($('[data-window]')?.dataset.window);
   const prepare = () => {
     if (prepared) return;
     prepared = true;
@@ -517,6 +737,16 @@ function initPrint() {
       panel.hidden = false;
       restore.push(() => {
         panel.hidden = true;
+      });
+    }
+    for (const link of win > 0 ? $$('.v-shot[data-box]') : []) {
+      const add = () => addZoom(link, win);
+      const img = /** @type {HTMLImageElement|null} */ ($('img', link));
+      add();
+      if (img && !img.complete) img.addEventListener('load', add);
+      restore.push(() => {
+        img?.removeEventListener('load', add);
+        removeZoom(link);
       });
     }
   };
@@ -535,6 +765,7 @@ function initPrint() {
       /** @type {HTMLButtonElement} */ (b).disabled = true;
       try {
         await imagesLoaded(stepImages(), 5000);
+        await imagesLoaded(/** @type {HTMLImageElement[]} */ ($$('.v-zoom img')), 1000);
       } finally {
         /** @type {HTMLButtonElement} */ (b).disabled = false;
         b.removeAttribute('aria-busy');

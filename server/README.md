@@ -106,7 +106,8 @@ Each run, in this order:
 4. Adds the database tables and changes your database does not have yet.
 5. Makes the secret keys that are not set yet. It keeps the ones you have, and keeps your owner
    key unless you add `--new-key`. If it cannot read which keys are set, it stops and changes none.
-6. Puts the server online and waits until it answers.
+6. Puts the server online and waits (up to a minute) until it answers with the new version. If it
+   still answers with the old one, it says so and stops with an error.
 
 If your account has more than one Shuttle bucket and no `wrangler.local.toml` says which one is
 yours, setup stops and asks you to name it: `npm run setup -- --bucket=shuttle-videos`.
@@ -131,9 +132,12 @@ finds no Shuttle server in the account you are signed in to, it stops and tells 
 
 The share page is a document (0.3): a Pattern's sections, notes and what the author said show under each step, a video link
 with sections gets a chapter list and a generated `/v/{slug}/chapters.vtt` (nothing extra is stored), "Print or save as PDF"
-gives a clean printout, and a link whose video was removed to save space keeps showing its steps.
+gives a clean printout with a readable close-up of each step, the top of the page says the goal, what to have ready, where to start and what it was recorded with, and a link whose video was removed to save space keeps showing its steps.
 
-Your videos, links and secrets are kept. Shuttle 0.3.0 needs this update for the new share page and the
+Your videos, links and secrets are kept. Shuttle 0.3.1 has no new database change; the update brings the
+summary on the share page, readable printouts and narration on the right step.
+
+Shuttle 0.3.0 needs this update for the new share page and the
 optional "Remove videos after" rule: it adds migration `0005_retention.sql` (applied by `npm run update`
 before it deploys). Until you update, the extension hides the rule and the share page stays as it was.
 

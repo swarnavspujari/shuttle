@@ -6,6 +6,64 @@ All notable changes to Shuttle are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
+Important fixes for steps-only captures and for privacy, found by running Shuttle on a real Cloudflare
+account, and a share page that says what the guide is for.
+
+### Fixed
+
+- **Steps-only captures are sent when you press Stop.** In 0.3.0 the link could stay on "almost ready"
+  while the review page said "Sent"; with narration, sending waited for the transcript. Steps now go out
+  at once and the transcript follows, and "Sent" shows only when the link works. After you update, captures
+  0.3.0 left unsent go out by themselves. A capture made while your server could not be reached still needs
+  **Send link**, and nothing you kept on your computer is sent.
+- **Step pictures are never kept with the blur of another view.** On sites that change views without
+  loading a page, a picture taken right at a click or key press could show the next view with private fields
+  not blurred. Such a picture is now dropped. If you shared a guide of a site like that, look through
+  its pictures.
+- **Private fields are blurred in more places:** while a page is zoomed in with a pinch (no picture is kept
+  then), in a frame that is scaled or turned, in frames nested very deep, and on pages with more than 500
+  private fields.
+- The picture of a step you delete no longer stays reachable at its own address when an earlier send was
+  interrupted. Links made with 0.3.0 are cleaned the next time their steps are sent.
+- Typing twice in the same field no longer loses the step's picture, and the last step before Stop is kept.
+- A step right after a page change could show the picture of the page before.
+- **Trims and cuts are stricter.** A picture taken inside a part you cut is no longer published, even when
+  its step stays. Typing that ended inside a cut is not published either. When typing in a field went on
+  after the cut, the step stays with the whole text of the field, including what was typed inside the cut.
+- After a crash, a recording made without a server is no longer sent by itself once you connect one.
+- What you say lands on the right step: a typed step now has the time you started typing, and the server
+  splits long transcript lines at pauses and sentence ends.
+- Hiding in the narration of a step now covers spoken email addresses ("jane at example.com") and codes said
+  with a pause in the middle. The full transcript, the captions and the transcript part of the AI text are
+  still your words as spoken.
+- Pressing Enter on a link, or Enter or Space on a submit button, now takes the step's picture as early as
+  a mouse click does, so keyboard users lose fewer pictures.
+- Hiding or showing the camera bubble while the camera is still starting is no longer lost.
+- `npm run setup` and `npm run update` wait until the new version answers before they say they are done.
+
+### Added
+
+- **A summary at the top of the share page:** the goal, what done looks like, what to have ready, where to
+  start, and the date, browser, window size and Shuttle version it was recorded with. The AI text has the
+  same facts. The page also points AI agents to `ai.md` and `pattern.json`, after the password if there is one.
+- **Printouts you can read.** Each step's picture gets a close-up of the part that was clicked or typed in.
+  Small interface text (12 px) prints at about 8 pt instead of 1 to 4 pt. Pictures without a sure match get
+  no close-up.
+
+### Measured, not changed
+
+- Step pictures stay at WebP quality 0.82. 0.77 was 12.6% smaller over 16 captures, but an AI reader made
+  57 mistakes in 1,424 small characters instead of 56, and the smallest light grey text looked fainter.
+
+### Upgrading
+
+- Extension: install the new zip as before; your recordings, links and settings are kept.
+- Server: run `npm run update` in `server/`. There is no new database change since 0.3.0. The extension works
+  with a 0.2.0 or 0.3.0 server, but the summary, the readable printouts and the better narration timing need
+  the update.
+
 ## [0.3.0] - 2026-12-15
 
 Record an SOP once and get a guide people can follow and print, and steps an AI agent can check and replay.

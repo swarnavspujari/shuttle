@@ -6,12 +6,13 @@
 
 import { ERR, MSG, ShuttleError, TARGET } from '../shared/protocol.js';
 import { send } from '../shared/messaging.js';
-import { APP_VERSION, PART_SIZE } from '../shared/constants.js';
+import { APP_VERSION, MAX_STEPS, PART_SIZE } from '../shared/constants.js';
 import { containerOf, finalContainer, finalFileName } from '../lib/containers.js';
 import { editedDuration, hasChanges, hasCuts, keptRanges } from '../lib/edits.js';
-import { buildPattern, patternSteps, screenshotName, serializePattern } from '../lib/pattern.js';
+import { buildPattern, patternSteps, pictureOf, screenshotName, serializePattern } from '../lib/pattern.js';
 import { renderPatternMarkdown } from '../lib/pattern-md.js';
 import { renderAiText } from '../lib/ai-text.js';
+import { linkReady } from '../lib/send-state.js';
 import { narrationKey, publishPlan, redactionKey } from '../lib/publish-plan.js';
 import { serverLinkOrNull } from '../lib/urls.js';
 import { mapTranscript, stitchSegments, toVtt } from '../lib/transcript.js';
@@ -267,6 +268,11 @@ async function createRemoteWith(job, sending, queue) {
     link: { password: null, expiresAt: null, allowDownload: false },
   });
   checkCancelled(videoId);
+  // Deleted here while the server made it: it goes there too.
+  if (!(await db.getVideo(videoId))) {
+    await queue().queue(videoId, 'delete-remote');
+    return;
+  }
   const info = /** @type {Record<string, any>} */ (reply.video);
   const upload = rec.kind === 'video' ? await client.startUpload(rec.id, { mimeType, hidePrevious: false }) : null;
   checkCancelled(videoId);
@@ -289,6 +295,8 @@ async function createRemoteWith(job, sending, queue) {
       revoked: Boolean(info['revoked']),
       viewCount: Number(info['viewCount'] ?? 0),
       partSize: upload?.partSize ?? PART_SIZE,
+      // Nothing was sent, unless this is another try after a publish.
+      triedSteps: r.remote ? Math.max(r.remote.triedSteps ?? 0, r.remote.sentSteps ?? 0) : 0,
     },
   }));
   if (upload) {
@@ -321,7 +329,8 @@ async function createRemoteWith(job, sending, queue) {
   // Every part was written before (a send that was cancelled, then sent again): the server still
   // needs the whole transcript.
   if (segments.length > 0 && segments.every((s) => s.state === 'done')) await queue().queue(rec.id, 'stitch');
-  await queue().queue(rec.id, 'publish');
+  // Steps make the link work: before the transcript. A video's transcript goes first, in one send.
+  await queue().queue(rec.id, 'publish', undefined, { first: rec.kind === 'steps' });
 }
 
 /**
@@ -471,13 +480,18 @@ export function createHandlers({ queue }) {
       const client = await api();
       const rec = await video(job.videoId);
       if (!rec.remote) return;
-      const remote = /** @type {NonNullable<VideoRecord['remote']> & { sentTitle?: string, sentSteps?: number, sentPoster?: boolean, sentStepsEdits?: string, sentAi?: boolean, sentSegmentCuts?: string, sentText?: string, sentTranscript?: string, sentRedaction?: string }} */ (rec.remote);
+      const remote = /** @type {NonNullable<VideoRecord['remote']> & { sentTitle?: string, sentSteps?: number, sentPoster?: boolean, sentStepsEdits?: string, sentAi?: boolean, sentSegmentCuts?: string, sentText?: string, sentTranscript?: string, sentRedaction?: string, triedSteps?: number }} */ (rec.remote);
       if (remote.sentTitle !== rec.title) await client.updateVideo(rec.id, { title: rec.title });
       const steps = await db.getSteps(rec.id);
       // Steps inside a trimmed or cut part are not published (T-15), nor navigations a step caused;
       // pictures are named by position in this list (the Pattern's own).
       const published = patternSteps(rec, steps);
       const sentSteps = remote.sentSteps ?? 0;
+      // The highest position that may have a picture on the server: an attempt that stopped half-way
+      // counts too. Before 0.3.1 attempts were not noted: every change of the steps counted in
+      // `patternVersion`, so there were never more positions than that.
+      const tried = remote.triedSteps ?? Math.min(MAX_STEPS, rec.patternVersion);
+      const reach = Math.max(sentSteps, tried);
       const stepsEdits = rec.kind === 'video' ? JSON.stringify(rec.edits) : '';
       const transcript = await transcriptOf(rec);
       const durationMs = rec.kind === 'video' ? editedDuration(rec.edits, rec.durationMs) : 0;
@@ -499,7 +513,9 @@ export function createHandlers({ queue }) {
         { patternVersion: rec.sentPatternVersion, steps: sentSteps, edits: remote.sentStepsEdits ?? '', text: remote.sentText ?? '', narration: remote.sentTranscript ?? '', redaction: remote.sentRedaction },
         { patternVersion: rec.patternVersion, steps: published.length, edits: stepsEdits, text: sentText, narration: sentTranscript, redaction: sentRedaction },
       );
-      const stepsChanged = plan.pictures;
+      // After an attempt that stopped half-way, nobody knows which step's picture is at a position.
+      const stepsChanged = plan.pictures || (remote.triedSteps ?? 0) > 0;
+      const patternChanged = plan.pattern || tried > 0;
       const pattern =
         published.length > 0
           ? buildPattern({
@@ -516,11 +532,28 @@ export function createHandlers({ queue }) {
               redaction,
             })
           : null;
-      if (plan.pattern) {
+      const sendsAi = Boolean(pattern || transcript);
+      const poster = await opfs.getFile(rec.id, 'poster.webp');
+      // Noted before anything is sent: what may be on the server from now on, whether or not this
+      // attempt finishes (`sentSteps` says that the link works, so it is not touched here).
+      await db.updateVideo(rec.id, (r) => ({
+        ...r,
+        remote: r.remote
+          ? {
+              ...r.remote,
+              ...(stepsChanged || tried > 0 ? { triedSteps: Math.max(reach, published.length) } : {}),
+              // Matches no setting: Pattern files of an unfinished attempt are sent again.
+              ...(patternChanged && typeof remote.sentRedaction === 'string' ? { sentRedaction: '' } : {}),
+              sentAi: sendsAi || tried > 0 || remote.sentAi,
+              sentPoster: Boolean(poster) || tried > 0 || remote.sentPoster,
+            }
+          : null,
+      }));
+      if (patternChanged) {
         if (pattern) {
           await client.putFile(rec.id, 'pattern.json', new Blob([serializePattern(pattern)], { type: 'application/json' }), 'application/json');
           await client.putFile(rec.id, 'pattern.md', new Blob([renderPatternMarkdown(pattern)], { type: 'text/markdown' }), 'text/markdown');
-        } else if (sentSteps > 0) {
+        } else if (reach > 0) {
           // Every step was deleted or cut: the old Pattern must not stay on the server.
           await client.deleteFile(rec.id, 'pattern.json');
           await client.deleteFile(rec.id, 'pattern.md');
@@ -528,17 +561,17 @@ export function createHandlers({ queue }) {
       }
       if (stepsChanged) {
         for (const [i, step] of published.entries()) {
-          const shot = step.shotFile ? await opfs.getFile(rec.id, `steps/${step.shotFile}`) : null;
+          const file = pictureOf(rec, step);
+          const shot = file ? await opfs.getFile(rec.id, `steps/${file}`) : null;
           if (shot) await client.putFile(rec.id, screenshotName(i + 1), shot, 'image/webp');
           // A step without a picture at a position that had one: the old picture (another step's) goes.
-          else if (i + 1 <= sentSteps) await client.deleteFile(rec.id, screenshotName(i + 1));
-        }
-        // Positions left over from steps deleted or cut since the last send.
-        for (let i = published.length + 1; i <= sentSteps; i += 1) {
-          await client.deleteFile(rec.id, screenshotName(i));
+          else if (i + 1 <= reach) await client.deleteFile(rec.id, screenshotName(i + 1));
         }
       }
-      const sendsAi = Boolean(pattern || transcript);
+      // Positions left over from steps deleted or cut since they were sent.
+      for (let i = published.length + 1; i <= reach; i += 1) {
+        await client.deleteFile(rec.id, screenshotName(i));
+      }
       if (sendsAi) {
         const ai = renderAiText(pattern, {
           title: rec.title,
@@ -551,22 +584,21 @@ export function createHandlers({ queue }) {
           locked,
         });
         await client.putFile(rec.id, 'ai.md', new Blob([ai], { type: 'text/markdown' }), 'text/markdown');
-      } else if (remote.sentAi) {
+      } else if (remote.sentAi || tried > 0) {
         await client.deleteFile(rec.id, 'ai.md');
       }
       // Speech in trimmed or cut parts: the raw transcript parts on the server go too (review B).
       const removed = rec.kind === 'video' && hasChanges(rec.edits) ? removedRanges(rec.edits, rec.durationMs) : [];
       const removedKey = JSON.stringify(removed);
       if (removed.length > 0 && remote.sentSegmentCuts !== removedKey) await client.deleteSegments(rec.id, removed);
-      const poster = await opfs.getFile(rec.id, 'poster.webp');
       if (poster) await client.putFile(rec.id, 'poster.webp', poster, 'image/webp');
       // No poster any more (an edit's poster could not be made): the old one may show a cut part.
-      else if (remote.sentPoster) await client.deleteFile(rec.id, 'poster.webp');
+      else if (remote.sentPoster || tried > 0) await client.deleteFile(rec.id, 'poster.webp');
       await db.updateVideo(rec.id, (r) => ({
         ...r,
         sentPatternVersion: rec.patternVersion,
         remote: r.remote
-          ? { ...r.remote, sentTitle: rec.title, sentSteps: published.length, sentStepsEdits: stepsEdits, sentPoster: Boolean(poster), sentAi: sendsAi, sentSegmentCuts: removedKey, sentText, sentTranscript, sentRedaction }
+          ? { ...r.remote, sentTitle: rec.title, sentSteps: published.length, sentStepsEdits: stepsEdits, sentPoster: Boolean(poster), sentAi: sendsAi, sentSegmentCuts: removedKey, sentText, sentTranscript, sentRedaction, triedSteps: 0 }
           : null,
       }));
     },
@@ -617,6 +649,8 @@ async function queueStoredChanges(queue, videoId, { retryFailed }) {
     }
     if ((await db.listPending(rec.id)).length > 0) await queue.queue(rec.id, 'patch');
     const remote = /** @type {any} */ (rec.remote);
+    // Nobody asked for it and the link is off: only a stricter "hide" setting goes to the server.
+    if (remote?.revoked && videoId === null && !(await hideChanged(rec))) continue;
     if (remote && (rec.sentPatternVersion !== rec.patternVersion || remote.sentTitle !== rec.title || (await hideChanged(rec)))) {
       await queue.queue(rec.id, 'publish');
     }
@@ -690,9 +724,11 @@ export async function startSend(queue, videoId) {
   const rec = await video(videoId);
   if (rec.state === 'recording') throw new ShuttleError(ERR.E_ALREADY_RECORDING, 'This video is still being recorded.');
   cancelled.delete(videoId);
-  const create = (await db.listJobs(videoId)).find((j) => j.type === 'create-remote');
+  const all = await db.listJobs(videoId);
+  const create = all.find((j) => j.type === 'create-remote');
   const sending = create && create.state !== 'done';
   if (!rec.remote || sending) await queue.queue(videoId, 'create-remote');
+  else for (const j of all) if ((j.type === 'publish' || j.type === 'finish-live') && j.state === 'failed') await queue.queue(videoId, j.type);
   await queue.wake(videoId);
 }
 
@@ -751,10 +787,12 @@ export async function progressOf(videoId) {
   const open = all.filter((j) => j.state !== 'done' && j.state !== 'failed');
   const waitingCode = open.find((j) => j.state === 'waiting')?.error?.code ?? null;
   /** @type {JobProgress['server']} */
-  let server = rec.remote ? 'sending' : 'none';
+  let server = !rec.remote ? 'none' : linkReady(rec, all) ? 'sending' : 'connecting';
   if (waitingCode === ERR.E_SERVER_AUTH || waitingCode === ERR.E_SERVER_VERSION || waitingCode === ERR.E_EXTENSION_OLD) server = 'auth';
   else if (waitingCode === ERR.E_SERVER_FULL) server = 'full';
   else if (open.some((j) => j.error?.code === ERR.E_SERVER_UNREACHABLE || j.error?.code === ERR.E_INTERNAL)) server = 'offline';
+  // Refused: not on its way any more (a change here is what makes the pages look at the jobs again).
+  else if (server === 'connecting' && all.some((j) => (j.type === 'publish' || j.type === 'finish-live') && j.state === 'failed')) server = 'none';
   const limit = open.find((j) => j.type === 'transcribe' && j.error?.code === ERR.E_AI_LIMIT);
   const renderJob = all.find((j) => j.type === 'render');
   const sendFinal = all.find((j) => j.type === 'send-final');

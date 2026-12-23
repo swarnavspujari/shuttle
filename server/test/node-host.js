@@ -23,6 +23,8 @@ export async function startTestServer({ port = 0, host = '127.0.0.1', minPartSiz
   /** @type {Set<import('node:net').Socket>} */
   const sockets = new Set();
   let offline = false;
+  /** @type {RegExp|null} */
+  let broken = null;
   let boundPort = port;
   const scheme = 'http';
 
@@ -34,6 +36,10 @@ export async function startTestServer({ port = 0, host = '127.0.0.1', minPartSiz
       for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
       if (!headers['cf-connecting-ip']) headers['cf-connecting-ip'] = req.socket.remoteAddress || '127.0.0.1';
       requests.push({ method: req.method || 'GET', path: req.url || '/', headers });
+      if (broken?.test(req.url || '/')) {
+        req.socket.destroy();
+        return;
+      }
       const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
       /** @type {RequestInit & { duplex?: string }} */
       const init = { method: req.method, headers };
@@ -114,6 +120,10 @@ export async function startTestServer({ port = 0, host = '127.0.0.1', minPartSiz
       } else if (!server.listening) {
         await listen(boundPort);
       }
+    },
+    /** Drops the connection of every request whose path matches (null: none). @param {RegExp|null} path */
+    setBroken(path) {
+      broken = path;
     },
     /** @param {boolean} b */
     setAiLimit(b) {

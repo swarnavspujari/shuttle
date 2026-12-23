@@ -137,9 +137,9 @@ content scripts).
 | recording | `pause` | paused | MediaRecorder `pause()`, transcript segment closed, clock stops. |
 | paused | `resume` | recording | `resume()`, new transcript segment. |
 | recording, paused | `restart` | countdown | Offscreen: stop recorders, truncate `original.*`, abort live upload, delete local audio segments and steps, start a new live upload on the same server video; SW remounts countdown. |
-| recording, paused | `stop`, `tab-closed`, `source-ended`, `limit`, `disk-low` | stopping | Offscreen: stop recorders, flush OPFS, send last part, complete live upload, queue jobs (section 9.6). |
+| recording, paused | `stop`, `tab-closed`, `source-ended`, `limit`, `disk-low` | stopping | Offscreen: stop recorders, take in the steps made before Stop (`sw/rec-state`), flush OPFS, send last part, complete live upload, queue jobs (section 9.6). |
 | stopping | files flushed | stopped | Offscreen reports `{ state: 'stopped', stopReason }`. SW: unmount page UI, open `src/review/review.html?id={videoId}&from=stop` in a new active tab (next to the recorded tab), clear badge, then write `rec = null`. |
-| recording, paused, countdown | `discard` | idle | Offscreen: stop everything, abort upload, `DELETE /api/videos/{id}`, delete OPFS folder and DB records. SW unmounts UI. |
+| recording, paused, countdown | `discard` | idle | Offscreen: stop everything (a Stop under way ends first, early, and what it queued is removed), abort upload, `DELETE /api/videos/{id}`, delete OPFS folder and DB records. SW unmounts UI. |
 | any | offscreen document gone (crash) | idle | SW on next wake (`runtime.onStartup`, popup open, `sw/ensure-offscreen`) finds a `videos` record with `state: 'recording'` and no offscreen document → `off/recover`. |
 
 ### 3.2 `RecState` (in `chrome.storage.session` key `rec`)
@@ -329,10 +329,11 @@ document is never visible).
 |---|---|---|---|
 | `sw/rec-start` | popup, recorder → SW | `options: RecOptions, tabId: number\|null, streamId: string\|null` | `{ sessionId, videoId }` |
 | `sw/open-recorder` | popup → SW | `options: RecOptions` | `{ windowId }` |
-| `sw/rec-state` | offscreen, recorder (screen mode) → SW | `state: RecState\|null` | `{}` |
+| `sw/rec-state` | offscreen, recorder (screen mode) → SW | `state: RecState\|null` | `{}`. For `stopping` (with step capture) the answer comes once the steps made before Stop (`atMs` ≤ `clockAt`) were handed over as `off/step-add`, at most 2 s later; the recorder takes them in until then, and waits at most 2.5 s. |
 | `sw/progress` | offscreen → SW | `videoId: string, progress: JobProgress\|null` | `{}` |
-| `sw/step-event` | content (steps.js) → SW | `sessionId: string, event: StepEvent` | `{ accepted: boolean }` |
-| `sw/step-preshot` | content (steps.js, top frame) → SW | `sessionId, rects: Rect[]` (≤ 500: the top page's blur worked out now), `uiRects: Rect[]` (≤ 4: Shuttle's frames, hidden now but maybe not yet painted hidden), `viewport` | `{}`. Sent at `pointerdown` and at Enter in a text field, before the step: the SW takes the picture at once and gives it to the next step of that page within 1 s (a click or Enter that opens another page leaves no time to take it later). Kept only when the page that asked is still there after the picture, or the page that replaced it had not painted yet. |
+| `sw/step-event` | content (steps.js) → SW | `sessionId: string, event: StepEvent, view: string` (the page the step was made on: a random token per document and a count of its address changes, never the address), `ownPage: boolean` (a preshot was asked for under 1 s before, or Enter was pressed in a text field: only a picture of `view` will do) | `{ accepted: boolean }` |
+| `sw/step-preshot` | content (steps.js, top frame) → SW | `sessionId, rects: Rect[]` (≤ 500: the top page's blur worked out now), `uiRects: Rect[]` (≤ 4: Shuttle's frames, hidden now but maybe not yet painted hidden), `viewport`, `view`, `changes: number` (fields or frames added or removed, and moves of private ones, seen so far) | `{}`. Sent at `pointerdown` and at a key that can open another page (Enter in a text field; Enter or Space on a link or submit button, Space on the button only), before the step: the SW takes the picture at once and gives it to the next step of that page within 1 s (a click or Enter that opens another page leaves no time to take it later). Kept only when `page/steps-rects` gives the same `rects`, `viewport`, `view` and `changes` after the picture, or the page is gone, its `sw/step-left` was the same, and the page that replaced it had not painted yet (pattern-format 3.4). |
+| `sw/step-left` | content (steps.js, top frame) → SW | `sessionId, rects, viewport, view, changes` (as in `sw/step-preshot`) | `{}`. Sent at `pagehide` within 1 s of a preshot: the last state of the page that goes away. |
 | `sw/check-step` | review → SW | `tabId: number, step: CheckStep, highlight: boolean` (5.5) | `{ result: CheckResult }`. Errors: `E_TAB_CLOSED`, `E_PERMISSION_REFUSED` (no access to the page), `E_RESTRICTED_PAGE`. |
 | `sw/inject-ui` | popup → SW | `tabId: number` | `{ injected: boolean }` |
 | `sw/focus-recording` | popup → SW | none | `{}` |
@@ -351,7 +352,7 @@ document is never visible).
 | `off/countdown-cancel` | frame, recorder → offscreen | `sessionId` | `{}` |
 | `off/command` | frame, recorder, popup, SW → offscreen | `sessionId, command: Command, reason: StopReason\|null` | `{ state: RecState }` |
 | `off/bubble-layout` | recorder → offscreen | `sessionId, corner: 'top-left'\|'top-right'\|'bottom-left'\|'bottom-right', size: 'S'\|'M'\|'L', hidden: boolean` | `{}` (screen mode only; `E_NOT_RECORDING` otherwise) |
-| `off/step-add` | SW → offscreen | `sessionId, event: StepEvent, screenshot: string\|null, reuseLast: boolean` | `{ index: number }` (`-1` when merged/dropped) |
+| `off/step-add` | SW → offscreen | `sessionId, event: StepEvent, screenshot: string\|null, reuseLast: boolean, shotAt: number\|null` (when the picture was taken, epoch ms; null without `screenshot`), `shotRects`, `shotViewport`, `noPicture` | `{ index: number }` (`-1` when merged/dropped) |
 | `off/kick` | SW → offscreen (from `sw/kick`) | `videoId: string\|null` (null = all) | `{}` |
 | `off/hide-changed` | SW → offscreen (from `sw/hide-changed`) | none | `{}`: queues `publish` for each video whose Pattern was sent with other "hide" settings (`remote.sentRedaction`); touches no render and no failed job |
 | `off/retry` | SW → offscreen (from `sw/retry`) | `videoId, job: JobType` | `{}` |
@@ -363,6 +364,7 @@ document is never visible).
 | `page/ui-update` | SW → host.js | `sessionId, cameraHidden: boolean, collapsed: boolean\|null` | `{}` |
 | `page/ui-unmount` | SW → host.js | `sessionId` | `{}` |
 | `page/steps-start` | SW → steps.js (all frames) | `sessionId, hideEmails: boolean, words: string[]` | `{}` |
+| `page/steps-rects` | SW → steps.js (top frame) | `sessionId, settled: boolean` (true before a picture: the answer waits, at most 300 ms, until the page has been still for 100 ms and that state is painted; false after it) | `rects: Rect[], viewport, view, changes` (as in `sw/step-preshot`), `complete: boolean` (the scan finished in time), `visible: boolean` |
 | `page/steps-stop` | SW → steps.js | `sessionId` | `{}` |
 | `page/frame-hello` | SW → host.js | `sessionId, frame: 'countdown'\|'pill'\|'bubble'` | `{ known: boolean }` (5.3) |
 | `page/frame-layout` | SW → host.js | `sessionId, frame, op, x, y` (as `sw/frame-layout`) | `{}` (5.3) |
@@ -424,7 +426,8 @@ id gets an error page, and one that loads anyway gets no session id (above), so 
 ```js
 /** @typedef {Object} StepEvent
  * @property {'click'|'type'|'select'|'check'|'uncheck'|'press'|'navigate'} action
- * @property {number} atMs            performance.timeOrigin + performance.now() (epoch ms)
+ * @property {number} atMs            performance.timeOrigin + performance.now() (epoch ms); `type`: Date.now() at the first `input` in the field
+ * @property {number} [doneAtMs]      `type` only: the last `input`
  * @property {{ url: string, title: string }} page
  * @property {{ url: string, selectors: SelectorCandidate[] }[]|null} frame
  * @property {TargetInfo|null} target
@@ -439,7 +442,7 @@ id gets an error page, and one that loads anyway gets no session id (above), so 
 SelectorCandidate[] }`; `SelectorCandidate` = a pattern-format Selector before ranking (with
 `matches`/`nth`). The SW: rejects events from tabs other than the session's tab (tab/steps mode) or
 from a non-active tab (screen mode), drops events while `rec.state !== 'recording'`, calls
-`captureVisibleTab(windowId, { format: 'png' })` unless the previous capture was < 500 ms ago (then
+`captureVisibleTab(windowId, { format: 'png' })` unless the previous capture was < 500 ms ago and of the same page (`view`; then
 `reuseLast: true`, `screenshot: null`), and forwards `off/step-add`. For `navigate`, steps.js sends
 the event 1.5 s after `load`. The offscreen `step-store.js` ranks selectors, writes the instruction,
 merges (pattern-format 2), renders the image, stores the step, bumps `stepCount`.
@@ -536,7 +539,8 @@ lives in the extension-origin IndexedDB store `secrets` (8.3), which page proces
 
 `JobProgress` = `{ sending: { sentBytes, totalBytes } | null, preparing: boolean, transcript: {
 done, total, state: 'running'|'limit'|'failed'|'done'|'none', retryAt: number|null } | null, edit:
-'idle'|'saving'|'saved'|'failed', server: RecState['server'], link: string|null }`.
+'idle'|'saving'|'saved'|'failed', server: RecState['server'], link: string|null }`. `server` is `connecting`
+while there is a link that does not work yet (`linkReady` in `src/lib/send-state.js`), then `sending`.
 
 ---
 
@@ -572,6 +576,7 @@ SW at start and used as the server id). `stepId` = `'s_' + base64url(8 bytes)` t
  * @property {string} title
  * @property {boolean} titleEdited
  * @property {number} createdAt
+ * @property {boolean} [withServer]  a server was set up when the recording started (missing before 0.3.1)
  * @property {'recording'|'recovered'|'ready'|'failed'} state  'recording' while live; 'recovered' after crash recovery;
  *                                                     'failed' when nothing could be saved (empty or unreadable file)
  * @property {StopReason|null} stopReason
@@ -589,7 +594,8 @@ SW at start and used as the server id). `stepId` = `'s_' + base64url(8 bytes)` t
  * @property {{ origin: string, slug: string, link: string, liveUploadId: string|null, finalUploadId: string|null,
  *              sentEditsVersion: number, hasPassword: boolean, expiresAt: string|null, allowDownload: boolean,
  *              revoked: boolean, viewCount: number, partSize?: number, sentTitle?: string,
- *              sentSteps?: number, sentPoster?: boolean } | null} remote
+ *              sentSteps?: number, triedSteps?: number, sentPoster?: boolean } | null} remote
+ *              `triedSteps`: 9.3, what an unfinished publish may have left on the server
  * @property {{ wanted: boolean, done: number, total: number, state: 'none'|'running'|'limit'|'failed'|'done' }} transcript
  * @property {number} patternVersion                      +1 on any step change; publish jobs carry it
  * @property {number} sentPatternVersion
@@ -598,6 +604,9 @@ SW at start and used as the server id). `stepId` = `'s_' + base64url(8 bytes)` t
  * @property {string} videoId
  * @property {number} order            float for cheap reorder; renumbered to 1..n on save
  * @property {string|null} shotFile    '<stepId>.webp' in OPFS steps/
+ * @property {number} [doneMs]         its real moment (typing: the last input); cuts are compared with it
+ * @property {number} [leftMs]         typing: when the field was left
+ * @property {number} [shotMs]         when the picture was taken
  * @property {boolean} deleted         soft delete for the 8 s undo, purged after
  * @property {string|null} [note]       author's tip or warning (pattern-format 1.2), 1-500 chars; missing = null
  * @property {string|null} [section]    heading that starts a section at this step, 1-80 chars; missing = null
@@ -688,7 +697,11 @@ opens it as soon as a copy is served (after `finish-live`, `create-remote` and `
 `send-final` does not send a final file older than `minVersion`, sends with `hidePrevious` while
 `hide` is set, and clears it. Undoing every edit aborts the hiding upload. The page says once per
 video (`cutNoticeShown`) that people who opened the link before may have seen the whole video.
-`publish` leaves out steps inside trimmed or cut parts (`keptSteps`), re-sends the Pattern when the
+`publish` leaves out steps inside trimmed or cut parts (`keptSteps`; a `type` step belongs to
+the part of its last input, the local field `doneMs`; when only its beginning was cut its time is the first
+moment that stays, `stepVideoMs`), leaves out (and deletes on the server) the picture of a step when the
+picture was taken in a removed part or within 250 ms of one (`pictureOf`: the picture of a typed step is
+taken when the field is left, long after the typing; the step stays), re-sends the Pattern when the
 edits change or when the narration attached to the steps changes (`remote.sentTranscript` = cue count and
 the last cue's end, so a transcript that arrives after the Pattern was sent reaches `pattern.json` and
 `pattern.md` as `said`; the pictures are not sent again for that), and deletes step pictures, `pattern.*`, `ai.md` and `poster.webp` that no longer
@@ -736,11 +749,29 @@ copy of each video's bytes in R2 operations and upload bandwidth; no extra stora
   render or retries a failed job; the update migration (`migrateSettings`, `runtime.onInstalled` with
   reason `update`) writes the `hideEmails` copy so an upgraded install uses its real setting at once); pictures are sent again only when the steps changed. `ai.md` lists in `## Transcript`
   the cues that no step holds in full.
+- Steps-only: Stop queues `publish` at once with `first: true` (it runs before the transcript parts), so the
+  link works whatever the transcript does; `stitch` queues it again when the transcript is there. "Sent" is
+  shown only once the link works (`linkReady`). Captures 0.3.0 left unsent are queued by `catchUp` when the
+  offscreen document opens; `runtime.onInstalled` (`update`) opens it. While the link is off, no new
+  `publish` is queued by itself for changed steps or a changed title (after a change of the "hide" settings
+  the Pattern files are). What the owner asked for before does go on, because it would be stranded otherwise
+  (nothing queues it again when the link comes back): `render` of a saved edit and the jobs it queues (a trim
+  must reach the server's copy before the link is on again), `patch` (link settings saved offline, such as a
+  password), and after a crash `finish-live` and `transcribe` of the recording.
+- What a `publish` that stops half-way leaves on the server is taken off by the next one: before the first
+  file goes, `remote.triedSteps` is set to the highest step position that may have a picture (0 again when
+  the publish finishes), and `sentAi`, `sentPoster` say what may be there. While it is above 0 the next
+  publish sends the Pattern and the pictures again and deletes the positions above the last step up to it,
+  and with no step left `pattern.json`, `pattern.md` and `ai.md`. A link made before 0.3.1 has no
+  `triedSteps`: its first publish deletes up to `patternVersion` positions (every step added counted in it).
+  `sentSteps` still means "of a publish that finished" (`linkReady`).
 - Steps-only with narration (`kind: 'steps'`, mic on, server set up): the same jobs. The server accepts
   `POST segments/{n}` and the transcript files for a steps video. `durationMs` of the record (the
   active time) bounds the cues. A capture whose server could not be reached at the start queues
-  `create-remote` at Stop (when it has segments), which creates the video, queues the
-  unfinished `transcribe` jobs and `stitch`, then `publish`. After a crash, `recover` keeps the closed
+  `create-remote` at Stop (when it has steps or segments), which creates the video, queues the
+  unfinished `transcribe` jobs and `stitch`, then `publish`. After a crash, `recover` sends only
+  what was meant for a server (`remote`, or `withServer` on the record; a record without the field waits
+  for "Send link"), and no steps while the link is off. It keeps the closed
   parts, sets `durationMs` to the end of the last one, queues `transcribe` for every part that is not
   done (a part stored just before the crash may not have had its job queued; the same for the parts of
   a recovered video) and queues `stitch` (or `create-remote` when there is no server video yet).
@@ -749,7 +780,8 @@ copy of each video's bytes in R2 operations and upload bandwidth; no extra stora
 
 ### 9.6 Job queue (`src/offscreen/jobs.js`)
 `Job` = `{ id, videoId, type: JobType, state: 'pending'|'running'|'waiting'|'failed'|'done', attempts,
-runAfter: number, version: number, error: { code, message } | null }`.
+runAfter: number, version: number, error: { code, message } | null, first?: boolean }` (`first`: runs before
+`transcribe`).
 `JobType` = `'create-remote'|'finish-live'|'tidy'|'render'|'send-final'|'transcribe'|'stitch'|'publish'|'patch'|'delete-remote'`.
 
 | Job | Needs server | Runs after | Does |
@@ -840,7 +872,7 @@ simple = { limit = 300, period = 60 }
 crons = ["17 3 * * *"]
 
 [vars]
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 MAX_TOTAL_BYTES = "9000000000"      # the default; setup lowers it in wrangler.local.toml when other buckets share the free 10 GB
 MAX_VIDEO_BYTES = "4000000000"
 AI_DAILY_SECONDS = "12600"          # 210 min of the ~214 free Whisper minutes a day
@@ -878,7 +910,7 @@ PASSWORD_ITERATIONS = "600000"      # client-side PBKDF2 the gate page and the e
 ### 10.3 Owner endpoints
 | Method, path | Request | Success | Errors |
 |---|---|---|---|
-| `GET /api/health` (no auth, no Origin check) | — | 200 `{ "name": "shuttle", "version": "0.3.0", "apiVersion": 1 }` | — |
+| `GET /api/health` (no auth, no Origin check) | — | 200 `{ "name": "shuttle", "version": "0.3.1", "apiVersion": 1 }` | — |
 | `GET /api/me` | — | 200 `{ "apiVersion": 1, "usage": { "bytes", "videos", "capBytes", "maxVideoBytes", "freeableBytes" }, "ai": { "secondsToday", "dailySeconds", "resetAt" }, "limits": { "partSize": 8388608, "maxDurationMs": 7200000 } }` | 401, 429 |
 | `POST /api/videos` | `{ "id": "v_…", "title": string 1–120, "kind": "video"\|"steps", "media": { "mimeType": "video/mp4"\|"video/webm" } \| null, "link": { "password": LinkKey\|null, "expiresAt": iso\|null, "allowDownload": bool } }` (`LinkKey` in 13.2) | 201 `{ "video": VideoInfo, "upload": { "uploadId", "partSize" } \| null }` (`upload` when `media` given) | 400, 409 (id exists: body has `video`), 507 |
 | `GET /api/videos?cursor={c}&limit={1–100, default 50}` | — | 200 `{ "videos": VideoInfo[], "nextCursor": string\|null }` newest first; cursor = opaque base64url of `created_at,id` | 400 |
@@ -930,9 +962,16 @@ Worker). Received parts are recorded in `upload_parts`.
 
 Handler: budget check (`ai_usage.seconds + ceil(durationMs/1000) > AI_DAILY_SECONDS` → 429) →
 `env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio: base64(body), task: 'transcribe',
-vad_filter: true })` → map `segments[].start/end` (s) to ms → store `transcript-raw/{n}.json` → add
+vad_filter: true })` → split segments (`splitSegment` in `ai.js`) → map `start/end` (s) to ms → store `transcript-raw/{n}.json` → add
 seconds to `ai_usage` → row in `segments`. An AI error whose message mentions the daily allocation
 maps to `E_AI_LIMIT`. Empty result → `{ text: "", cues: [] }`.
+
+The model can put several sentences, with seconds of silence between them, in one segment. Each segment has
+`words: [{ word, start, end }]` (a leading space starts a new word), so the server splits it: at a silence of
+1 s or more, and after the end of a sentence at 0.3 s or more or when the cue is already 5 s long. Without
+usable words a segment stays one cue. The end of a sentence is known only where a space starts the next
+word, so in languages without spaces (Chinese, Japanese, Thai) only the 1 s silences split. The response has the same shape as before (no words), so an older
+extension gets the better cues too, and a newer extension works with an older server.
 
 ### 10.7 Public routes (no auth)
 Common gate for every `/v/{slug}…` route, in order:
@@ -1011,7 +1050,9 @@ it, and the viewer page shows "Video removed" with the steps and transcript (scr
    `../icons/*.svg` into `public/assets/v1/` and writes `src/viewer/asset-version.js` (both committed;
    skipped when the server folder is on its own).
 7. `wrangler deploy -c wrangler.local.toml`; read the `workers.dev` URL from the output.
-8. `GET {url}/api/health` until 200 (max 30 s).
+8. `GET {url}/api/health` until it answers with the `APP_VERSION` just published (max 60 s; Cloudflare can
+   answer with the old version for some seconds). If it does not, the command says which version answers
+   and ends with an error (a new owner key is still printed).
 9. Print once:
 ```
 Shuttle server is ready.
@@ -1255,6 +1296,10 @@ manifest-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'
 HTML is built with `server/src/html.js`: every `${}` value is escaped (`& < > " '`), URLs in
 attributes come only from server-built paths, and nothing user-written goes into `<script>`, `<style>`,
 event handlers or `href`/`src` except as escaped text. Step page URLs are shown as text, never as links.
+One exception: the summary's "Start at" links the Pattern's `startUrl` when it parses as `http:` or
+`https:` and has no hidden part (`server/src/viewer/summary.js`; user name and password dropped, host
+always shown whole, `rel="noopener noreferrer"`). The printout's crop sets its sizes from script
+(CSSOM), which `style-src 'self'` allows; the page has no `style` attribute.
 
 ---
 
@@ -1264,7 +1309,7 @@ event handlers or `href`/`src` except as escaped text. Step page URLs are shown 
   "manifest_version": 3,
   "name": "Shuttle",
   "short_name": "Shuttle",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Record your screen, trim, and send a private link with a transcript and a step-by-step guide.",
   "minimum_chrome_version": "120",
   "incognito": "not_allowed",
@@ -1501,7 +1546,7 @@ per builder) and keeps going with the most literal reading. Every file starts wi
   `setSecret(name, value)`, `deleteSecret(name)`; `src/shared/messaging.js`
   `send(target, type, fields): Promise<reply data>` (throws `ShuttleError` on `ok: false`) and
   `ensureOffscreen()`; `src/shared/state.js` `getRecState()`, `onRecState(cb): () => void`,
-  `getProgress(videoId)`, `onProgress(videoId, cb): () => void`, `elapsedMs(rec, now)`.
+  `getProgress(videoId)`, `onProgress(videoId, cb): () => void`, `elapsedMs(rec, now)`, `activeAtMs(runs, at)`.
 - Policy updates: section 18 (numbered list), done in Phase 0 (17.1).
 - Test hooks (only in the e2e copy made by `e2e/build-extension.mjs`): `globalThis.__shuttleTest` in
   the offscreen document with `setLimitMs(ms)`, `stubFreeBytes(n)`, `crash()` (closes without

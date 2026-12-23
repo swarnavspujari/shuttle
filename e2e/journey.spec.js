@@ -62,7 +62,8 @@ test('set up, record with steps, stop, trim, password, watch the link', async ({
     const link = /** @type {string} */ (started.link);
     expect(link.startsWith(`${server.origin}/v/`)).toBe(true);
     await pollUntil(() => page.frames().some((f) => f.url().includes('pill.html')), { message: 'pill' });
-    await delay(600);
+    // After the first second, which is trimmed off below: a step is cut with the moment it was typed.
+    await delay(1600);
     await page.locator('#note').click();
     await page.keyboard.type('Ship it on Monday');
     await delay(500);

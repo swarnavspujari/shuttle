@@ -198,7 +198,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
   let rawTranscript = null;
   /** This video's jobs: whether a "Send link" is running, waiting or failed. */
   let jobs = await db.listJobs(videoId);
-  const sendInfo = () => sending.sendState({ hasServer, recording: video.state === 'recording', failed: video.state === 'failed', hasRemote: !!video.remote, jobs });
+  const sendInfo = () => sending.sendState({ hasServer, recording: video.state === 'recording', failed: video.state === 'failed', hasRemote: !!video.remote, ready: sending.linkReady(video, jobs), jobs });
   let lastSend = sendInfo().state;
 
   // Edits and their history --------------------------------------------------------------------------
@@ -459,7 +459,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
     else if (sendNow.state === 'send' || sendNow.state === 'failed') send = 'Not sent';
     else if (sendNow.state === 'waiting' || (hasServer && (progress?.server === 'offline' || progress?.server === 'auth'))) {
       send = h('span', { class: 'rv-status-part' }, icon('cloud-off'), 'Waiting for your server…');
-    } else if (r) send = h('span', { class: 'rv-status-part rv-sent' }, 'Sent', icon('check'));
+    } else if (r && sending.linkReady(video, jobs)) send = h('span', { class: 'rv-status-part rv-sent' }, 'Sent', icon('check'));
     if (send) {
       if (parts.length) parts.push(sep());
       parts.push(send);

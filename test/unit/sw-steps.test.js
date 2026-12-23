@@ -11,8 +11,9 @@ const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const PNG = 'data:image/png;base64,AAAA';
 
 /**
- * @param {{ tabActive?: boolean[], focused?: boolean, rects?: Record<string, unknown>|null,
+ * @param {{ tabActive?: boolean[], focused?: boolean, rects?: Record<string, unknown>|null|(Record<string, unknown>|null)[],
  *   docs?: (string|null)[], add?: () => Promise<void>, top?: { documentId: string, result: number|null } }} o
+ *   `rects`: the top frame's answers to `page/steps-rects` (of a list, the last one repeats).
  *   `tabActive`: the answers of successive `tabs.get` calls (the last one repeats). `docs`: the
  *   page host's document token in successive `page/ui-shot` answers (the last one repeats).
  *   `add`: awaited before `off/step-add` answers. `top`: what `scripting.executeScript` finds in
@@ -26,6 +27,7 @@ function fakeChrome({ tabActive = [true], focused = true, rects = undefined, doc
   const calls = { capture: 0, offscreen: /** @type {Record<string, any>[]} */ ([]), page: /** @type {Record<string, any>[]} */ ([]), log: /** @type {string[]} */ ([]) };
   let gets = 0;
   let shots = 0;
+  let asks = 0;
   const g = /** @type {any} */ (globalThis);
   g.chrome = {
     runtime: {
@@ -56,20 +58,16 @@ function fakeChrome({ tabActive = [true], focused = true, rects = undefined, doc
       },
       sendMessage: async (/** @type {number} */ _tab, /** @type {Record<string, any>} */ m) => {
         calls.page.push(m);
-        if (rects === null) throw new Error('no answer');
+        const answer = Array.isArray(rects) ? (rects[Math.min(asks, rects.length - 1)] ?? null) : rects;
+        if (m['type'] === 'page/steps-rects') asks += 1;
+        if (answer === null) throw new Error('no answer');
         if (m['type'] === 'page/ui-shot') {
           calls.log.push(m['hidden'] ? 'hide' : 'show');
           const doc = docs[Math.min(shots, docs.length - 1)];
           shots += 1;
           return { ok: true, doc };
         }
-        return rects ?? {
-          ok: true,
-          rects: [{ x: 10, y: 20, width: 100, height: 30 }],
-          complete: true,
-          visible: true,
-          viewport: { width: 1280, height: 720, devicePixelRatio: 1 },
-        };
+        return answer ?? state();
       },
       captureVisibleTab: async () => {
         calls.capture += 1;
@@ -104,6 +102,22 @@ function fakeChrome({ tabActive = [true], focused = true, rects = undefined, doc
   return calls;
 }
 
+const VIEW = `${'a1'.repeat(12)}:0`;
+const NEXT_VIEW = `${'a1'.repeat(12)}:1`;
+/** What the top frame answers. @param {Record<string, unknown>} [o] */
+const state = (o = {}) => ({
+  ok: true,
+  rects: [{ x: 10, y: 20, width: 100, height: 30 }],
+  complete: true,
+  visible: true,
+  viewport: { width: 1280, height: 720, devicePixelRatio: 1 },
+  view: VIEW,
+  changes: 0,
+  ...o,
+});
+/** The page a step was made on. */
+const ON_VIEW = { view: VIEW, ownPage: false };
+
 function event() {
   return {
     action: 'navigate',
@@ -129,7 +143,7 @@ async function load() {
 test('review 1: no picture when the recorded tab is not the one in front; the step is kept with noPicture', async () => {
   const calls = fakeChrome({ tabActive: [false] });
   const { onStepEvent } = await load();
-  const r = await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
+  const r = await onStepEvent({ ...ON_VIEW, sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
   assert.equal(r.accepted, true);
   assert.equal(calls.capture, 0);
   const add = calls.offscreen.at(-1);
@@ -140,7 +154,7 @@ test('review 1: no picture when the recorded tab is not the one in front; the st
 test('review 1: no picture when the window has no focus', async () => {
   const calls = fakeChrome({ focused: false });
   const { onStepEvent } = await load();
-  await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
+  await onStepEvent({ ...ON_VIEW, sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
   assert.equal(calls.capture, 0);
   assert.equal(calls.offscreen.at(-1)?.['noPicture'], true);
 });
@@ -148,7 +162,7 @@ test('review 1: no picture when the window has no focus', async () => {
 test('review 1: a capture is thrown away when the tab left the front during it', async () => {
   const calls = fakeChrome({ tabActive: [true, false] });
   const { onStepEvent } = await load();
-  await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
+  await onStepEvent({ ...ON_VIEW, sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
   assert.equal(calls.capture, 1);
   const add = calls.offscreen.at(-1);
   assert.equal(add?.['screenshot'], null);
@@ -158,26 +172,27 @@ test('review 1: a capture is thrown away when the tab left the front during it',
 test('review 5: the picture carries the blur the top frame worked out, plus the event rectangles', async () => {
   const calls = fakeChrome();
   const { onStepEvent } = await load();
-  await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
+  await onStepEvent({ ...ON_VIEW, sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
   const ask = calls.page.find((m) => m['type'] === 'page/steps-rects');
   assert.deepEqual(ask?.['sessionId'], SESSION);
   const add = calls.offscreen.at(-1);
   assert.equal(add?.['screenshot'], PNG);
   assert.deepEqual(add?.['shotRects'], [{ x: 10, y: 20, width: 100, height: 30 }, { x: 1, y: 2, width: 3, height: 4 }]);
   assert.deepEqual(add?.['shotViewport'], { width: 1280, height: 720, devicePixelRatio: 1 });
+  assert.ok(Math.abs(Number(add?.['shotAt']) - Date.now()) < 5000, 'when the picture was taken');
 });
 
 test('review 5 / second review D: no picture when the top frame cannot answer, ran out of time, or sent bad numbers', async () => {
   for (const rects of [
     null,
-    { ok: true, rects: [], complete: false, visible: true, viewport: { width: 1280, height: 720, devicePixelRatio: 1 } },
-    { ok: true, rects: [], complete: true, visible: false, viewport: { width: 1280, height: 720, devicePixelRatio: 1 } },
-    { ok: true, rects: [{ x: Infinity, y: 0, width: 1, height: 1 }], complete: true, visible: true, viewport: { width: 1280, height: 720, devicePixelRatio: 1 } },
-    { ok: true, rects: [], complete: true, visible: true, viewport: { width: 0, height: 720, devicePixelRatio: 1 } },
+    { ok: true, rects: [], complete: false, visible: true, viewport: { width: 1280, height: 720, devicePixelRatio: 1 }, view: VIEW, changes: 0 },
+    { ok: true, rects: [], complete: true, visible: false, viewport: { width: 1280, height: 720, devicePixelRatio: 1 }, view: VIEW, changes: 0 },
+    { ok: true, rects: [{ x: Infinity, y: 0, width: 1, height: 1 }], complete: true, visible: true, viewport: { width: 1280, height: 720, devicePixelRatio: 1 }, view: VIEW, changes: 0 },
+    { ok: true, rects: [], complete: true, visible: true, viewport: { width: 0, height: 720, devicePixelRatio: 1 }, view: VIEW, changes: 0 },
   ]) {
     const calls = fakeChrome({ rects });
     const { onStepEvent } = await load();
-    await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
+    await onStepEvent({ ...ON_VIEW, sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
     assert.equal(calls.capture, 0, JSON.stringify(rects));
     assert.equal(calls.offscreen.at(-1)?.['noPicture'], true);
   }
@@ -186,7 +201,7 @@ test('review 5 / second review D: no picture when the top frame cannot answer, r
 test('UX 3: Shuttle\'s frames are hidden for the picture and shown again right after it', async () => {
   const calls = fakeChrome();
   const { onStepEvent } = await load();
-  await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
+  await onStepEvent({ ...ON_VIEW, sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
   assert.deepEqual(calls.log, ['hide', 'capture', 'show', 'stored']);
   const shotMessages = calls.page.filter((m) => m['type'] === 'page/ui-shot');
   assert.deepEqual(shotMessages.map((m) => [m['sessionId'], m['hidden']]), [[SESSION, true], [SESSION, false]]);
@@ -203,7 +218,7 @@ test('UX 3: screen mode (no page host in a tab) takes the picture without asking
     return out;
   };
   const { onStepEvent } = await load();
-  await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
+  await onStepEvent({ ...ON_VIEW, sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
   assert.equal(calls.page.some((m) => m['type'] === 'page/ui-shot'), false);
   assert.equal(calls.offscreen.at(-1)?.['screenshot'], PNG);
 });
@@ -212,7 +227,7 @@ test('UX 2f: no picture when another page answers after it (a link opened it), o
   for (const docs of [['doc-1', 'doc-2'], [null]]) {
     const calls = fakeChrome({ docs });
     const { onStepEvent } = await load();
-    const r = await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
+    const r = await onStepEvent({ ...ON_VIEW, sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
     assert.equal(r.accepted, true);
     assert.equal(calls.capture, 1, JSON.stringify(docs));
     assert.equal(calls.offscreen.at(-1)?.['screenshot'], null);
@@ -234,12 +249,12 @@ test('UX 2f: a picture never waits for the step before it to be stored; steps ar
     },
   });
   const { onStepEvent } = await load();
-  const a = onStepEvent({ sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
+  const a = onStepEvent({ ...ON_VIEW, sessionId: SESSION, event: /** @type {any} */ (event()) }, sender);
   // The second step comes after the 0.5 s gap (no reuse of the first picture).
   const g = /** @type {any} */ (globalThis);
   const set = g.chrome.storage.session.set;
   g.chrome.storage.session.set = async (/** @type {any} */ v) => set({ ...v, lastShotAt: 0 });
-  const b = onStepEvent({ sessionId: SESSION, event: /** @type {any} */ ({ ...event(), atMs: 2 }) }, sender);
+  const b = onStepEvent({ ...ON_VIEW, sessionId: SESSION, event: /** @type {any} */ ({ ...event(), atMs: 2 }) }, sender);
   for (let i = 0; i < 50 && calls.capture < 2; i += 1) await new Promise((r) => setTimeout(r, 2));
   assert.equal(calls.capture, 2, 'the second picture is taken while the first step is still being stored');
   assert.equal(calls.log.includes('stored'), false);
@@ -256,16 +271,37 @@ const preshotMsg = (x = 40) => ({
   rects: [{ x, y: 50, width: 200, height: 30 }],
   uiRects: [{ x: 12, y: 632, width: 371, height: 76 }],
   viewport: { width: 1280, height: 720, devicePixelRatio: 1 },
+  view: VIEW,
+  changes: 0,
 });
 
+const GONE = { documentId: 'page-B', result: null };
+/** Page A opened page B, which paints only later; page A's last state is `last`. */
+const pageGone = (/** @type {Record<string, unknown>} */ last = {}) => ({
+  chrome: { rects: null, top: { ...GONE, result: Date.now() + 60_000 } },
+  last: /** @type {any} */ ({ ...preshotMsg(), ...last }),
+});
+const click = (/** @type {Record<string, unknown>} */ o = {}) => /** @type {any} */ ({ view: VIEW, ownPage: true, sessionId: SESSION, event: { ...event(), action: 'click' }, ...o });
+
+/**
+ * A preshot during which page A goes away.
+ * @param {Awaited<ReturnType<typeof load>>} sw
+ * @param {any} last
+ */
+async function preshotOfPageGone(sw, last) {
+  const run = sw.onStepPreshot(preshotMsg(), PAGE_A_SENDER);
+  setTimeout(() => void sw.onStepLeft(last), 15);
+  await run;
+}
+
 test('UX 2f: a step whose page is gone gets the picture taken at its pointerdown, with the blur worked out then and Shuttle\'s frames painted over', async () => {
-  const calls = fakeChrome({ rects: null });
-  const { onStepPreshot, onStepEvent } = await load();
-  await onStepPreshot(preshotMsg(), PAGE_A_SENDER);
+  const gone = pageGone();
+  const calls = fakeChrome(gone.chrome);
+  const sw = await load();
+  await preshotOfPageGone(sw, gone.last);
   assert.equal(calls.capture, 1);
   assert.ok(calls.log.includes('cover'));
-  // The page answers nothing any more (a link opened the next page).
-  await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ ({ ...event(), action: 'click' }) }, PAGE_A_SENDER);
+  await sw.onStepEvent(click(), PAGE_A_SENDER);
   assert.equal(calls.capture, 1, 'no second picture');
   const add = calls.offscreen.at(-1);
   assert.equal(add?.['screenshot'], COVERED);
@@ -273,43 +309,183 @@ test('UX 2f: a step whose page is gone gets the picture taken at its pointerdown
   assert.deepEqual(add?.['shotRects'], [{ x: 40, y: 50, width: 200, height: 30 }, { x: 1, y: 2, width: 3, height: 4 }]);
 });
 
-test('UX 2f: no preshot when the next page had painted before the picture was done; none for another page', async () => {
-  for (const [top, sender] of /** @type {const} */ ([
-    [{ documentId: 'page-B', result: 1 }, PAGE_A_SENDER],
-    [{ documentId: 'page-A', result: null }, { ...PAGE_A_SENDER, documentId: 'page-C' }],
+test('UX 2f / review 1: a page that is gone gives no picture when its fields changed before it went, or it never said, or the next page had painted', async () => {
+  for (const [what, last, painted] of /** @type {[string, Record<string, unknown>|null, boolean][]} */ ([
+    ['a field changed', { changes: 1 }, false],
+    ['a field moved', { rects: [{ x: 41, y: 50, width: 200, height: 30 }] }, false],
+    ['another address', { view: NEXT_VIEW }, false],
+    ['it never said', null, false],
+    ['the next page had painted', {}, true],
   ])) {
-    const calls = fakeChrome({ rects: null, top });
-    const { onStepPreshot, onStepEvent } = await load();
-    await onStepPreshot(preshotMsg(), PAGE_A_SENDER);
-    await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ ({ ...event(), action: 'click' }) }, /** @type {any} */ (sender));
-    assert.equal(calls.offscreen.at(-1)?.['screenshot'], null, JSON.stringify(top));
+    const gone = pageGone(last ?? {});
+    const calls = fakeChrome({ rects: null, top: painted ? { ...GONE, result: 1 } : gone.chrome.top });
+    const sw = await load();
+    if (last) await preshotOfPageGone(sw, gone.last);
+    else await sw.onStepPreshot(preshotMsg(), PAGE_A_SENDER);
+    await sw.onStepEvent(click(), PAGE_A_SENDER);
+    assert.equal(calls.offscreen.at(-1)?.['screenshot'], null, what);
+    assert.equal(calls.offscreen.at(-1)?.['noPicture'], true, what);
+  }
+});
+
+/** The page as `preshotMsg` describes it. @param {Record<string, unknown>} [o] */
+const asAsked = (o = {}) => state({ rects: preshotMsg().rects, ...o });
+
+test('review 1 (single-page app): a preshot is dropped when the page changed under it; the step gets a picture with the new blur, or none when the address changed', async () => {
+  for (const [what, now, picture] of /** @type {[string, Record<string, unknown>, boolean][]} */ ([
+    ['a field moved', { rects: [{ x: 700, y: 420, width: 320, height: 48 }] }, true],
+    ['a field came and went', { changes: 2 }, true],
+    ['the window was resized', { viewport: { width: 900, height: 720, devicePixelRatio: 1 } }, true],
+    ['another address', { view: NEXT_VIEW }, false],
+  ])) {
+    const calls = fakeChrome({ rects: asAsked(now) });
+    const sw = await load();
+    await sw.onStepPreshot(preshotMsg(), PAGE_A_SENDER);
+    await sw.onStepEvent(click(), PAGE_A_SENDER);
+    const add = calls.offscreen.at(-1);
+    assert.notEqual(add?.['screenshot'], COVERED, what);
+    assert.equal(add?.['noPicture'], !picture, what);
+    if (picture) assert.deepEqual(add?.['shotRects']?.[0], asAsked(now).rects[0], what);
+  }
+});
+
+test('review 1: an ordinary picture is dropped when the page answers differently after it', async () => {
+  // Every try: another state after the picture than before it.
+  for (const [after, tries] of /** @type {const} */ ([[null, 1], [state({ changes: 1 }), 2], [state({ view: NEXT_VIEW }), 2], [state({ rects: [] }), 2]])) {
+    const calls = fakeChrome({ rects: [state(), after, state(), after] });
+    const { onStepEvent } = await load();
+    await onStepEvent(click({ ownPage: false }), PAGE_A_SENDER);
+    assert.equal(calls.capture, tries);
+    assert.equal(calls.offscreen.at(-1)?.['screenshot'], null, JSON.stringify(after));
     assert.equal(calls.offscreen.at(-1)?.['noPicture'], true);
   }
 });
 
-test('UX 2f: a page that replaced it but had not painted yet keeps the preshot', async () => {
-  const calls = fakeChrome({ rects: null, top: { documentId: 'page-B', result: Date.now() + 60_000 } });
-  const { onStepPreshot, onStepEvent } = await load();
-  await onStepPreshot(preshotMsg(), PAGE_A_SENDER);
-  await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ ({ ...event(), action: 'click' }) }, PAGE_A_SENDER);
-  assert.equal(calls.offscreen.at(-1)?.['screenshot'], COVERED);
+test('final review 3: a picture whose page changed around it is taken once more, with the new blur; never of another address', async () => {
+  const moved = state({ changes: 1, rects: [{ x: 400, y: 20, width: 100, height: 30 }] });
+  const calls = fakeChrome({ rects: [state(), moved] });
+  const { onStepEvent } = await load();
+  await onStepEvent(click({ ownPage: false }), PAGE_A_SENDER);
+  assert.equal(calls.capture, 2);
+  assert.equal(calls.offscreen.at(-1)?.['screenshot'], PNG);
+  assert.equal(calls.offscreen.at(-1)?.['shotRects'][0].x, 400);
+  const next = fakeChrome({ rects: [state(), state({ view: NEXT_VIEW })] });
+  await (await load()).onStepEvent(click({ ownPage: false }), PAGE_A_SENDER);
+  assert.equal(next.capture, 1);
+  assert.equal(next.offscreen.at(-1)?.['noPicture'], true);
 });
 
-test('UX 2f: a link clicked under 0.5 s after a picture reuses that picture, even when its page is gone', async () => {
-  const calls = fakeChrome({ rects: null });
+test('final review 3: a second try never makes the picture of the next step wait', async () => {
+  const calls = fakeChrome({ rects: [state(), state({ changes: 1 })] });
+  const { onStepEvent } = await load();
+  await Promise.all([onStepEvent(click({ ownPage: false }), PAGE_A_SENDER), onStepEvent(click({ ownPage: false }), PAGE_A_SENDER)]);
+  assert.equal(calls.capture, 2);
+  assert.deepEqual(calls.offscreen.map((m) => m['noPicture']), [true, false]);
+});
+
+test('final review 7: dropped captures count, so Chrome (2 a second) never refuses one', async () => {
+  const calls = fakeChrome({ rects: [state(), state({ changes: 1 }), state({ changes: 2 }), state({ changes: 3 }), state({ changes: 4 })] });
+  const chromeCapture = chrome.tabs.captureVisibleTab;
+  let from = 0;
+  let count = 0;
+  /** @type {any} */ (chrome.tabs).captureVisibleTab = async () => {
+    const now = Date.now();
+    if (now - from >= 1000) [from, count] = [now, 0];
+    count += 1;
+    if (count > 2) throw new Error('MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND');
+    return /** @type {any} */ (chromeCapture)();
+  };
+  const { onStepEvent } = await load();
+  await onStepEvent(click({ ownPage: false }), PAGE_A_SENDER);
+  await onStepEvent(click({ ownPage: false }), PAGE_A_SENDER);
+  assert.equal(calls.capture, 3);
+  assert.deepEqual(calls.offscreen.map((m) => m['noPicture']), [true, false]);
+});
+
+test('final review 5: a step made before Stop is still taken while the recording stops, and Stop can wait for it', async () => {
+  const calls = fakeChrome({ add: () => new Promise((resolve) => setTimeout(resolve, 50)) });
+  const { onStepEvent, drainSteps } = await load();
+  const stopped = { sessionId: SESSION, captureSteps: true, state: 'stopping', tabId: 7, clockAt: 5000 };
+  await chrome.storage.session.set({ rec: stopped });
+  const at = (/** @type {number} */ atMs) => click({ ownPage: false, event: { ...event(), action: 'click', atMs } });
+  void onStepEvent(at(4990), PAGE_A_SENDER);
+  void onStepEvent(at(5001), PAGE_A_SENDER);
+  void onStepEvent(at(4995), PAGE_A_SENDER);
+  await drainSteps();
+  assert.deepEqual(calls.offscreen.map((m) => m['event'].atMs), [4990, 4995]);
+  // A recorder that never answers does not hold Stop up.
+  fakeChrome({ add: () => new Promise(() => undefined) });
+  const stuck = await load();
+  void stuck.onStepEvent(at(1), PAGE_A_SENDER);
+  const from = Date.now();
+  await stuck.drainSteps();
+  assert.ok(Date.now() - from < 3000);
+});
+
+test('review 1: a step of the top page never gets a picture of another document', async () => {
+  const calls = fakeChrome({ rects: state({ view: `${'b2'.repeat(12)}:0` }) });
+  const { onStepEvent } = await load();
+  await onStepEvent(click({ ownPage: false }), PAGE_A_SENDER);
+  assert.equal(calls.capture, 0);
+  assert.equal(calls.offscreen.at(-1)?.['noPicture'], true);
+});
+
+test('review 2: Enter that the page cancelled, then Enter again: the unused picture is kept, not swapped for an older one', async () => {
+  const calls = fakeChrome({ rects: asAsked() });
   const { onStepPreshot, onStepEvent } = await load();
-  // A button click: a picture now.
+  // An older picture (over 0.5 s ago).
+  await chrome.storage.session.set({ lastShotAt: Date.now() - 700, lastShotTab: 7, lastShotView: VIEW });
   await onStepPreshot(preshotMsg(), PAGE_A_SENDER);
-  await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ ({ ...event(), action: 'click' }) }, PAGE_A_SENDER);
+  await onStepPreshot(preshotMsg(), PAGE_A_SENDER);
+  assert.equal(calls.capture, 1);
+  await onStepEvent(click(), PAGE_A_SENDER);
+  const add = calls.offscreen.at(-1);
+  assert.equal(add?.['reuseLast'], false);
+  assert.equal(add?.['screenshot'], COVERED);
+});
+
+test('review 2: a second ask right after one that gave no picture makes the step take its own', async () => {
+  const calls = fakeChrome({ rects: [asAsked({ changes: 1 })] });
+  const { onStepPreshot, onStepEvent } = await load();
+  await onStepPreshot(preshotMsg(), PAGE_A_SENDER);
+  await onStepPreshot(preshotMsg(), PAGE_A_SENDER);
+  await onStepEvent(click(), PAGE_A_SENDER);
+  assert.equal(calls.offscreen.at(-1)?.['reuseLast'], false);
+  assert.equal(calls.offscreen.at(-1)?.['screenshot'], PNG);
+});
+
+test('UX 2f: a link clicked under 0.5 s after a picture of its page reuses that picture, even when its page is gone', async () => {
+  const calls = fakeChrome({ rects: [asAsked(), null] });
+  const { onStepPreshot, onStepEvent } = await load();
+  await onStepPreshot(preshotMsg(), PAGE_A_SENDER);
+  await onStepEvent(click(), PAGE_A_SENDER);
   assert.equal(calls.capture, 1);
   // Right after it, a link: no second picture (Chrome allows 2 a second); the link opens the next
   // page before its step arrives, and the step reuses the picture before.
   await onStepPreshot(preshotMsg(), PAGE_A_SENDER);
-  await onStepEvent({ sessionId: SESSION, event: /** @type {any} */ ({ ...event(), action: 'click' }) }, PAGE_A_SENDER);
+  await onStepEvent(click(), PAGE_A_SENDER);
   assert.equal(calls.capture, 1, 'no second picture');
   const add = calls.offscreen.at(-1);
   assert.equal(add?.['reuseLast'], true);
   assert.equal(add?.['noPicture'], false);
   // Shuttle's frames, hidden by the page for the picture, are shown again.
   assert.ok(calls.page.some((m) => m['type'] === 'page/ui-shot' && m['hidden'] === false));
+});
+
+test('review 3: a step under 0.5 s after a picture of another page (or address) never reuses it, in the top page or a frame', async () => {
+  const other = `${'b2'.repeat(12)}:0`;
+  for (const [view, frameId] of /** @type {const} */ ([[other, 0], [NEXT_VIEW, 0], [other, 4]])) {
+    const calls = fakeChrome({ rects: state({ view }) });
+    const { onStepEvent } = await load();
+    await chrome.storage.session.set({ lastShotAt: Date.now() - 50, lastShotTab: 7, lastShotView: VIEW });
+    await onStepEvent(click({ view: frameId === 0 ? view : `${'c3'.repeat(12)}:0`, ownPage: false }), { ...PAGE_A_SENDER, frameId });
+    assert.equal(calls.offscreen.at(-1)?.['reuseLast'], false);
+    assert.equal(calls.offscreen.at(-1)?.['screenshot'], PNG);
+  }
+  // The same page: reused.
+  const calls = fakeChrome();
+  const { onStepEvent } = await load();
+  await chrome.storage.session.set({ lastShotAt: Date.now() - 50, lastShotTab: 7, lastShotView: VIEW });
+  await onStepEvent(click({ ownPage: false }), { ...PAGE_A_SENDER, frameId: 4 });
+  assert.equal(calls.offscreen.at(-1)?.['reuseLast'], true);
 });

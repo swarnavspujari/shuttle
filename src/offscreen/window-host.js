@@ -68,7 +68,7 @@ async function run(msg) {
     case MSG.COMMAND:
       return session.command(msg['sessionId'], msg['command'], msg['reason']);
     case MSG.STEP_ADD:
-      return addStep(/** @type {any} */ (msg));
+      return session.trackStep(addStep(/** @type {any} */ (msg)));
     default:
       return session.bubbleLayout(/** @type {any} */ (msg));
   }

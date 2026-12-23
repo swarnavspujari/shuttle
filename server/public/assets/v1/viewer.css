@@ -44,6 +44,46 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The summary under the title: label and value rows, two columns on a wide video page */
+.v-sum {
+  display: grid;
+  gap: var(--space-2) var(--space-8);
+  margin: 0;
+}
+
+.v-sum-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.v-sum dt {
+  color: var(--muted);
+}
+
+.v-sum dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.v-sum ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.v-sum-quiet {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.v-start .n-icon {
+  width: 14px;
+  height: 14px;
+  margin-left: var(--space-1);
+  vertical-align: -2px;
+}
+
 .v-actions {
   display: flex;
   flex-wrap: wrap;
@@ -204,6 +244,10 @@
 }
 
 @media (min-width: 1024px) {
+  .v-page:not(.v-page-steps) .v-sum {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .v-main-video {
     grid-template-columns: minmax(0, 1fr) 380px;
   }
@@ -355,7 +399,8 @@
 
 /* Sections, notes and what was said: the document parts of a step ---------------------------- */
 
-.v-print-only {
+.v-print-only,
+.v-zoom {
   display: none;
 }
 
@@ -551,6 +596,23 @@ a.v-chapter:focus-visible {
 /* Small screens ---------------------------------------------------------------------------- */
 
 @media (max-width: 599px) {
+  /* Label and value run on in one paragraph, so the video or the first step stays in view */
+  .v-sum-row {
+    display: block;
+  }
+
+  .v-sum :is(dt, dd, ul, li) {
+    display: inline;
+  }
+
+  .v-sum dt {
+    margin-right: var(--space-2);
+  }
+
+  .v-sum li + li::before {
+    content: ' ';
+  }
+
   .v-page {
     padding-top: var(--space-5);
     gap: var(--space-5);
@@ -688,6 +750,7 @@ a.v-chapter:focus-visible {
   }
 
   /* Nothing to press or play on paper */
+  .v-screen-only,
   .v-actions,
   .v-player-col,
   .v-tabs,
@@ -716,8 +779,18 @@ a.v-chapter:focus-visible {
     line-height: 32px;
   }
 
-  .v-goal {
-    margin-top: var(--space-2);
+  .v-page .v-sum {
+    display: block;
+    margin-bottom: var(--space-5);
+  }
+
+  .v-sum-row {
+    margin-bottom: var(--space-1);
+    break-inside: avoid;
+  }
+
+  .v-start {
+    color: inherit;
   }
 
   /* The side panel is just the steps now */
@@ -778,22 +851,60 @@ a.v-chapter:focus-visible {
     page-break-inside: avoid;
   }
 
-  /* A picture is never wider than the page or taller than about half of it, so a step fits one page */
+  /* A picture is never wider than the page, nor so tall that two plain steps miss one page (A4 or Letter) */
   .n-step-shot,
   .v-main-steps .n-step-shot {
     display: block;
+    width: fit-content;
     aspect-ratio: auto;
   }
 
-  .v-shot img,
-  .v-main-steps .v-shot img {
+  .v-shot > img,
+  .v-main-steps .v-shot > img {
     width: auto;
     max-width: 100%;
     height: auto;
-    max-height: 110mm;
+    max-height: 95mm;
     object-fit: contain;
     object-position: top left;
     background: transparent;
+  }
+
+  /* With a zoomed crop (viewer.js): the full picture shows where on the page, the crop is the one
+   * to read. Side by side, or the crop under it when the element is wide. */
+  .v-main .has-zoom {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    width: auto;
+    border: 0;
+    background: transparent;
+  }
+
+  .v-main .has-zoom > img,
+  .v-main .v-zoom {
+    box-sizing: border-box;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+
+  .v-main .has-zoom > img {
+    width: var(--full-width);
+  }
+
+  .v-main .v-zoom {
+    display: block;
+    position: relative;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .v-main .v-zoom > img {
+    position: absolute;
+    max-width: none;
+    max-height: none;
+    object-fit: fill;
   }
 
   .v-step-note {
@@ -802,7 +913,7 @@ a.v-chapter:focus-visible {
   }
 
   .v-foot {
-    margin-top: var(--space-6);
+    padding-top: var(--space-2);
     break-inside: avoid;
   }
 

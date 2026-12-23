@@ -19,6 +19,7 @@ import {
 import { ERR, MSG, ShuttleError, TARGET } from '../shared/protocol.js';
 import { send } from '../shared/messaging.js';
 import { autoTitle } from '../shared/lib.js';
+import { activeAtMs } from '../shared/state.js';
 import * as db from '../store/db.js';
 import * as opfs from '../store/opfs.js';
 import { containerOf, extensionOf } from '../lib/containers.js';
@@ -43,7 +44,7 @@ import { getApi } from './server.js';
  * Where the session queues follow-up work. In the offscreen document it is the job queue; in the
  * control window (screen mode) it writes the job to IndexedDB and asks the offscreen document to
  * run it (the window closes after Stop).
- * @typedef {{ queue: (videoId: string, type: import('../shared/types.js').JobType, n?: number) => Promise<unknown> }} JobSink
+ * @typedef {{ queue: (videoId: string, type: import('../shared/types.js').JobType, n?: number, o?: { first?: boolean }) => Promise<unknown> }} JobSink
  */
 
 /**
@@ -56,6 +57,8 @@ export const overrides = { limitMs: null, freeBytes: null };
 const STATE_REFRESH_MS = 10_000;
 const DISK_CHECK_MS = 30_000;
 const TICK_MS = 250;
+/** How long Stop waits for the service worker (it waits at most 2 s for the steps it still has). */
+const LATE_STEPS_MS = 2500;
 const SILENT_DB = -50;
 
 /**
@@ -66,6 +69,7 @@ const SILENT_DB = -50;
  * @property {Media|null} media
  * @property {Narration|null} narration Steps-only capture with the microphone on: heard for the transcript, never recorded.
  * @property {MediaRecorder|null} recorder
+ * @property {{ at: number, activeMs: number }[]} runs When this take started and went on after each pause (`activeAtMs`).
  * @property {number} take Bumped on every start over: chunks of an older take are dropped.
  * @property {Promise<void>} appending
  * @property {number} size Bytes in original.*.
@@ -81,6 +85,9 @@ const SILENT_DB = -50;
  * @property {boolean} micLost The narration microphone went away (unplugged) before Stop.
  * @property {boolean} warned
  * @property {boolean} ending
+ * @property {Promise<unknown>} stopping Settles when a Stop that began is over.
+ * @property {Promise<void>|null} discarding Set when the recording is being deleted: Stop then ends early.
+ * @property {boolean} takesLateSteps Stopping: steps made before Stop are still taken in.
  * @property {boolean} hideEmails Step capture: hide email addresses (from the settings).
  * @property {string[]} words Step capture: words that mark private fields.
  * @property {{ expiresAt: string|null, allowDownload: boolean }} link Link settings at create.
@@ -116,14 +123,31 @@ export function owns(sessionId) {
 }
 
 /**
- * What a new step needs to know about the session (contracts 5.4): only while recording.
+ * What a new step needs to know about the session (contracts 5.4): only while recording, and for a
+ * step made before Stop until Stop has waited for it.
  * @param {string} sessionId
- * @returns {{ videoId: string, activeMs: number, hideEmails: boolean, words: string[] }|null}
+ * @param {number} atMs When the step was made (epoch ms).
+ * @returns {{ videoId: string, activeMs: number, activeAt: (epochMs: number) => number, hideEmails: boolean, words: string[] }|null}
  */
-export function stepContext(sessionId) {
-  if (!live || live.rec.sessionId !== sessionId || !live.rec.captureSteps) return null;
-  if (live.rec.state !== 'recording') return null;
-  return { videoId: live.rec.videoId, activeMs: elapsed(live, Date.now()), hideEmails: live.hideEmails, words: live.words };
+export function stepContext(sessionId, atMs) {
+  if (!live || live.rec.sessionId !== sessionId || !live.rec.captureSteps || live.discarding) return null;
+  if (live.rec.state !== 'recording' && !(live.takesLateSteps && atMs <= live.rec.clockAt)) return null;
+  const { runs } = live;
+  return { videoId: live.rec.videoId, activeMs: elapsed(live, Date.now()), activeAt: (at) => activeAtMs(runs, at), hideEmails: live.hideEmails, words: live.words };
+}
+
+/** Steps that were taken in and are still being written. @type {Promise<unknown>} */
+let storing = Promise.resolve();
+
+/**
+ * Stop waits for the steps handed over here before it sends the capture.
+ * @template T
+ * @param {Promise<T>} step
+ * @returns {Promise<T>}
+ */
+export function trackStep(step) {
+  storing = Promise.allSettled([storing, step]);
+  return step;
 }
 
 /**
@@ -229,6 +253,7 @@ export async function begin(msg) {
     narration: null,
     recorder: null,
     take: 0,
+    runs: [],
     appending: Promise.resolve(),
     size: 0,
     mimeType: pickMimeType(),
@@ -243,6 +268,9 @@ export async function begin(msg) {
     timers: [],
     warned: false,
     ending: false,
+    stopping: Promise.resolve(),
+    discarding: null,
+    takesLateSteps: false,
     hideEmails: msg.extras.hideEmails,
     words: msg.extras.words,
     link: { expiresAt: msg.extras.expiresAt, allowDownload: msg.extras.allowDownload },
@@ -306,7 +334,8 @@ export async function begin(msg) {
   }
 
   const existing = await db.listVideos().then((list) => list.map((v) => v.title), () => []);
-  await db.putVideo(newVideoRecord(l, now, { pageTitle: msg.pageTitle ?? null, existing }));
+  const withServer = (await getApi().catch(() => null)) !== null;
+  await db.putVideo({ ...newVideoRecord(l, now, { pageTitle: msg.pageTitle ?? null, existing }), withServer });
   l.remote = startRemote(l);
   await setupSegments(l);
   if (l.narration && !l.segmenter) {
@@ -410,6 +439,7 @@ async function startRemote(l) {
         revoked: false,
         viewCount: 0,
         partSize: upload?.partSize ?? PART_SIZE,
+        triedSteps: 0,
       },
     }));
     if (upload) startUpload(l, api, upload.uploadId, upload.partSize);
@@ -579,6 +609,7 @@ async function startTake(l) {
   }
   if (l.rec.startedAt === 0) l.rec.startedAt = now;
   l.rec.clockAt = now;
+  l.runs = [{ at: now, activeMs: l.rec.activeMs }];
   l.rec.state = 'recording';
   startTimers(l);
   await publish();
@@ -665,8 +696,7 @@ function stopClock(l) {
 }
 
 /**
- * Stop (and every automatic stop reason): keeps the video, finishes the upload in a job, queues
- * the tidy pass and reports `stopped`.
+ * Stop (and every automatic stop reason).
  * @param {Live} l
  * @param {StopReason} reason
  * @returns {Promise<RecState>}
@@ -677,20 +707,50 @@ async function stop(l, reason) {
     await discard(l);
     return { ...l.rec, state: 'stopped', stopReason: reason };
   }
+  const done = keep(l, reason);
+  l.stopping = done;
+  return done;
+}
+
+/**
+ * The work of Stop: keeps the video, finishes the upload in a job, queues the tidy pass and reports
+ * `stopped`. When the recording is deleted meanwhile it ends early; `discard` waits for that and
+ * then removes everything, jobs too.
+ * @param {Live} l
+ * @param {StopReason} reason
+ * @returns {Promise<RecState>}
+ */
+async function keep(l, reason) {
   l.ending = true;
+  // Stopped while paused: a step that arrives now was made during the pause.
+  l.takesLateSteps = l.rec.captureSteps && l.rec.state === 'recording';
   clearTimers(l);
   stopClock(l);
   l.rec.state = 'stopping';
   l.rec.stopReason = reason;
   l.rec.warning = null;
-  await publish();
+  setTap(l, false);
+  // The media ends now; meanwhile the steps made before Stop come in (the service worker answers
+  // once it handed them over).
+  const taken = endTake(l, true);
+  taken.catch(() => undefined); // Thrown below.
+  await Promise.race([publish(), new Promise((resolve) => setTimeout(resolve, LATE_STEPS_MS))]);
 
-  await endTake(l, true);
+  // Steps make the link work: they go at once, ahead of the narration, whose transcript follows
+  // when it is done (it can wait a day for the free transcript minutes).
+  await storing;
+  l.takesLateSteps = false;
+  if (l.discarding) return { ...l.rec };
+  const stepsQueued = l.rec.kind === 'steps' && l.rec.link !== null;
+  if (stepsQueued) await jobs?.queue(l.rec.videoId, 'publish', undefined, { first: true });
+
+  await taken;
   if (l.segmenter) {
     await flushTap(l);
     await l.segmenter.close();
     await l.segmenter.idle();
   }
+  if (l.discarding) return { ...l.rec };
   l.media?.release();
   l.narration?.release();
   const videoId = l.rec.videoId;
@@ -712,6 +772,7 @@ async function stop(l, reason) {
   }));
 
   await l.remote;
+  if (l.discarding) return { ...l.rec };
   if (empty) {
     // No file to send: the server video stays without one until the video is deleted.
     await l.upload?.abort().catch(() => undefined);
@@ -721,10 +782,13 @@ async function stop(l, reason) {
   } else if (l.api && l.rec.kind === 'video') {
     // The server could not be reached at start: create it and send the file later.
     await jobs?.queue(videoId, 'create-remote');
-  } else if (l.rec.kind === 'steps' && l.api && !l.rec.link && (l.segmenter?.count ?? 0) > 0) {
-    // Narrated steps recorded while the server could not be reached: send them, and the
-    // transcript parts, when it can be.
+  } else if (l.rec.kind === 'steps' && l.api && !l.rec.link && (l.rec.stepCount > 0 || (l.segmenter?.count ?? 0) > 0)) {
+    // Steps recorded while the server could not be reached: send them, and the transcript parts,
+    // when it can be.
     await jobs?.queue(videoId, 'create-remote');
+  } else if (l.rec.kind === 'steps' && l.rec.link && !stepsQueued) {
+    // The server answered only after Stop.
+    await jobs?.queue(videoId, 'publish', undefined, { first: true });
   }
   // The last transcript part can finish before the state above says "ready" (stopped while
   // paused: the part closed at the pause): its job then does not queue the transcript. It waits
@@ -732,6 +796,7 @@ async function stop(l, reason) {
   if (!empty && l.rec.link && (l.segmenter?.count ?? 0) > 0) await jobs?.queue(videoId, 'stitch');
   if (l.rec.kind === 'video' && !empty) await jobs?.queue(videoId, 'tidy');
 
+  if (l.discarding) return { ...l.rec };
   l.rec.state = 'stopped';
   const final = { ...l.rec };
   await publish();
@@ -741,13 +806,21 @@ async function stop(l, reason) {
 }
 
 /**
- * Delete recording / cancel countdown: nothing is kept, here or on the server.
+ * Delete recording / cancel countdown: nothing is kept, here or on the server. Also when a Stop is
+ * under way: that ends first, so nothing it queues or stores is left.
  * @param {Live} l
  * @returns {Promise<void>}
  */
-async function discard(l) {
+function discard(l) {
+  l.discarding ??= remove(l);
+  return l.discarding;
+}
+
+/** @param {Live} l @returns {Promise<void>} */
+async function remove(l) {
   l.ending = true;
   clearTimers(l);
+  await Promise.allSettled([l.stopping, storing]);
   await endTake(l, false);
   l.segmenter?.reset();
   await l.segmenter?.idle();
@@ -872,6 +945,7 @@ export async function command(sessionId, command, reason) {
     case 'resume':
       if (l.rec.state === 'paused') {
         l.rec.clockAt = Date.now();
+        l.runs.push({ at: l.rec.clockAt, activeMs: l.rec.activeMs });
         l.recorder?.resume();
         setTap(l, true);
         await media?.compositor.kick();
@@ -952,18 +1026,24 @@ export async function recover(closedVideoId = null) {
       durationMs: rec.kind === 'steps' ? Math.max(r.durationMs, ...parts.map((p) => p.startMs + p.durationMs)) : r.durationMs,
     }));
     recovered.push(rec.id);
+    // Only what was meant for a server is sent: one connected since then does not count.
+    const sends = rec.remote !== null || rec.withServer === true;
     // A part that was stored but whose `transcribe` was not queued yet (the document died between
     // the two) would never be transcribed: queue every part that is not done (safe to repeat).
-    if (!empty) for (const part of parts) if (part.state !== 'done') await jobs?.queue(rec.id, 'transcribe', part.n);
-    if (rec.kind === 'steps' && parts.length > 0) {
-      // The parts closed before the crash are sent; once they are all done the transcript is put
-      // together.
-      if (rec.remote) await jobs?.queue(rec.id, 'stitch');
-      else await jobs?.queue(rec.id, 'create-remote');
+    if (!empty && sends) for (const part of parts) if (part.state !== 'done') await jobs?.queue(rec.id, 'transcribe', part.n);
+    if (rec.kind === 'steps' && sends && !rec.remote?.revoked) {
+      // The steps are sent; once the parts closed before the crash are all done the transcript is
+      // put together.
+      if (rec.remote) {
+        await jobs?.queue(rec.id, 'publish', undefined, { first: true });
+        if (parts.length > 0) await jobs?.queue(rec.id, 'stitch');
+      } else if (parts.length > 0 || (await db.getSteps(rec.id)).length > 0) {
+        await jobs?.queue(rec.id, 'create-remote');
+      }
     }
     if (rec.kind !== 'video' || empty || !file) continue;
     if (rec.remote?.liveUploadId) await jobs?.queue(rec.id, 'finish-live');
-    else await jobs?.queue(rec.id, 'create-remote');
+    else if (sends) await jobs?.queue(rec.id, 'create-remote');
     await jobs?.queue(rec.id, 'tidy');
   }
   return { recovered };

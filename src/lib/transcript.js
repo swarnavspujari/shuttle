@@ -1,6 +1,6 @@
 // @ts-check
 import { mapSpanToEdited, editedDuration } from './edits.js';
-import { redactText } from './redact.js';
+import { isLuhn, redactText } from './redact.js';
 import { cleanLine } from './text.js';
 import { formatDuration, formatVttTime } from './time.js';
 
@@ -241,11 +241,95 @@ export function hidePrivateText(text, redaction = {}) {
 }
 
 /**
+ * An address read out: "jane at example.com", "jane dot doe at example dot com", "jane at sign
+ * example.com". Groups: the part before "at", the "at", the domain. In the joined narration a "\n"
+ * is the edge between two cues, where the recogniser can add a comma or a full stop.
+ */
+const SPOKEN_EMAIL =
+  /(?<![\p{L}\p{M}\p{N}_@.])([\p{L}\p{N}][\p{L}\p{M}\p{N}_+'-]*(?:(?:\.|\s+(?:dot|underscore|dash|hyphen|plus)\s+)[\p{L}\p{N}][\p{L}\p{M}\p{N}_+'-]*)*)((?:\s+|,\n)at(?:\s+sign)?(?:\s+|[.,…]+\n)|\s*@\s*)([\p{L}\p{N}][\p{L}\p{M}\p{N}-]*(?:(?:\n?\.|\s+dot\s+)[\p{L}\p{N}][\p{L}\p{M}\p{N}-]*)*(?:\n?\.|\s+dot\s+)\p{L}[\p{L}\p{M}]{1,23})(?![\p{L}\p{M}\p{N}_@])/giu;
+/** A first name in front of the last name that comes before "at" ("Jane Doe at example.com"). */
+const FIRST_NAME = /(?<![\p{L}\p{M}\p{N}_])\p{Lu}[\p{L}\p{M}'-]*\s$/u;
+/** Words that come before "at" and an address in ordinary speech ("look at example.com"), not names. */
+const BEFORE_AT = new Set(
+  `look looks looking looked is are was were be been am it its it's that that's this these those there here them us me you him her we they he she
+  i and or but not now then up in on out over back sign signed signing log logged logging login page pages site website web app dashboard form
+  link links docs documentation guide file files button tab start starts started starting begin begins stay stop stops stopped arrive arrives
+  arrived land lands landed click clicked open opens opened find finds found get gets go goes available live lives hosted runs run running
+  work works working account everything all read seen see shown show shows point points pointing pointed online more details information data
+  server address domain one ones both still again directly someone somewhere anything something store shop buy meet happens ends end`.split(/\s+/),
+);
+/** "server.js" and "index.html" are files, not addresses. */
+const FILE_NAME = /\.(?:html?|m?js|tsx?|jsx|css|json|xml|ya?ml|txt|pdf|png|jpe?g|gif|svg|csv|xlsx?|docx?|pptx?|py|md|sql|log|php|exe)$/i;
+
+/**
+ * Email addresses that were read out: the speech recogniser writes "jane at example.com".
+ * For speech only: in typed text these words are what they say. One plain word before "at" can be
+ * a name or ordinary speech, so it is hidden unless it is a word people say there (`BEFORE_AT`): an
+ * address shown by mistake is worse than a few hidden words. "@", "at sign" or a joined first part
+ * ("jane dot doe") is always an address. A capitalised word before a capitalised name goes with it
+ * ("Jane Doe at example.com"); in "jane doe at example.com" nothing tells a name from any other
+ * word, so "jane" stays: without the rest it is no address.
+ * @param {string} text
+ * @returns {[number, number][]} Start and end of each.
+ */
+function spokenEmails(text) {
+  /** @type {[number, number][]} */
+  const out = [];
+  for (const m of text.matchAll(SPOKEN_EMAIL)) {
+    const [all, name = '', at = '', domain = ''] = m;
+    const sure = /@|sign/i.test(at) || /[.\s]/.test(name);
+    if (!sure && (BEFORE_AT.has(name.toLowerCase()) || FILE_NAME.test(domain))) continue;
+    const first = /^\p{Lu}/u.test(name) ? FIRST_NAME.exec(text.slice(0, m.index)) : null;
+    out.push([first ? first.index : m.index, m.index + all.length]);
+  }
+  return out;
+}
+
+/** Between two digits of one number: a space, dot or dash, or the edge of a cue. */
+const DIGIT_GAP = '(?:[ .-]?|[ .,…]*\n)';
+const NARRATED_CODE = new RegExp(`\\b(?:code|otp|pin|passcode|verification)\\b[^\\d]{0,30}?(\\d(?:${DIGIT_GAP}\\d){3,7})(?!\\d)`, 'dgi');
+const NARRATED_CARD = new RegExp(`(?<!\\d)\\d(?:${DIGIT_GAP}\\d){12,18}(?!\\d)`, 'g');
+
+/**
+ * What to hide in the whole narration, before it is given to the steps: a pause splits "my code
+ * is" from "482913", and each half alone looks harmless. Codes, card numbers, emails that were read
+ * out and the user's words are looked for across the edges of the cues.
+ * @param {string} text The cues joined with "\n".
+ * @param {{ hideEmails?: boolean, words?: string[] }} redaction
+ * @returns {[number, number][]} Sorted, without overlaps.
+ */
+function privateRanges(text, redaction) {
+  /** @type {[number, number][]} */
+  const found = redaction.hideEmails === false ? [] : spokenEmails(text);
+  for (const m of text.matchAll(NARRATED_CODE)) {
+    const digits = m.indices?.[1];
+    if (digits) found.push([digits[0], digits[1]]);
+  }
+  for (const m of text.matchAll(NARRATED_CARD)) if (isLuhn(m[0].replace(/\D/g, ''))) found.push([m.index, m.index + m[0].length]);
+  for (const word of redaction.words ?? []) {
+    const parts = word.trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    // One word is found in its own cue (`hidePrivateText`, which then hides the whole text).
+    if (parts.length < 2) continue;
+    for (const m of text.matchAll(new RegExp(parts.join('(?:\\s+|[\\p{P}\\s]*\\n\\s*)'), 'giu'))) found.push([m.index, m.index + m[0].length]);
+  }
+  found.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  /** @type {[number, number][]} */
+  const out = [];
+  for (const [start, end] of found) {
+    const last = out[out.length - 1];
+    if (last && start < last[1]) last[1] = Math.max(last[1], end);
+    else out.push([start, end]);
+  }
+  return out;
+}
+
+/**
  * Lines up the narration with the steps (pattern-format 1.2 `said`). Each cue goes to the first
  * step, in order of step time, with `cue.startMs <= stepTime + 1000`; a cue after the last step
  * goes to it when it starts within 5 s of it; a cue is used once. The cues of a step are joined
- * with spaces, hidden like a typed value (`hidePrivateText`, on the joined text, so a card number
- * split between two cues is caught) and then cut to 600 characters on a word boundary. A spoken
+ * with spaces, hidden like a typed value (`hidePrivateText`; codes, card numbers, spoken emails and
+ * the user's words are looked for in the whole narration first, `privateRanges`, so one that is
+ * split between two cues is hidden in both, also when they go to different steps) and then cut to 600 characters on a word boundary. A spoken
  * email, card number, code or custom word is not published. Steps the author moved are matched
  * by their time, not by their place in the list.
  *
@@ -270,19 +354,35 @@ export function attachNarration(steps, cues, redaction = {}) {
   // list does not take the cues of the steps that really come first.
   const order = steps.map((_s, i) => i).sort((a, b) => /** @type {number} */ (times[a]) - /** @type {number} */ (times[b]) || a - b);
   const sorted = order.map((i) => /** @type {number} */ (times[i]));
-  /** @type {string[][]} */
-  const parts = steps.map(() => []);
+  const texts = list.map((cue) => cleanLine(cue.text, 2000));
+  const all = texts.join('\n');
+  const hidden = privateRanges(all, redaction);
+  // A step's cues follow each other, so its narration is one piece of the whole.
+  /** @type {([number, number]|null)[]} */
+  const pieces = steps.map(() => null);
+  let from = 0;
   for (const [j, cue] of list.entries()) {
+    const start = from;
+    const end = start + /** @type {string} */ (texts[j]).length;
+    from = end + 1;
     let k = sorted.findIndex((t) => cue.startMs <= t + NARRATION_AHEAD_MS);
     if (k < 0 && cue.startMs <= /** @type {number} */ (sorted[sorted.length - 1]) + NARRATION_TRAILING_MS) k = sorted.length - 1;
     if (k < 0) continue;
     const to = /** @type {number} */ (order[k]);
     at[j] = to;
-    const text = cleanLine(cue.text, 2000);
-    if (text !== '') /** @type {string[]} */ (parts[to]).push(text);
+    pieces[to] = [pieces[to]?.[0] ?? start, end];
   }
-  for (const [i, texts] of parts.entries()) {
-    if (texts.length > 0) said[i] = capWords(hidePrivateText(texts.join(' '), redaction), MAX_SAID);
+  for (const [i, piece] of pieces.entries()) {
+    if (!piece) continue;
+    let text = '';
+    let done = piece[0];
+    for (const [start, end] of hidden) {
+      if (end <= piece[0] || start >= piece[1]) continue;
+      text += `${all.slice(done, Math.max(done, start))}[hidden]`;
+      done = Math.min(end, piece[1]);
+    }
+    text = (text + all.slice(done, piece[1])).replace(/\n+/g, ' ').trim();
+    if (text !== '') said[i] = capWords(hidePrivateText(text, redaction), MAX_SAID);
   }
   return { said, at };
 }

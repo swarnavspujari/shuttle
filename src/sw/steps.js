@@ -2,7 +2,7 @@
 /**
  * Step capture in the service worker (contracts 3.6 and 5.4): injects the steps script into the
  * recorded tab, checks every `sw/step-event` (sender tab, session, state), takes the screenshot
- * with `captureVisibleTab` (at most one every 500 ms; in between the last one is reused) and
+ * with `captureVisibleTab` (at most one every 500 ms; in between the last one of the same page is reused) and
  * hands the step to the recorder (`off/step-add`). Nothing is kept in variables: the time and tab
  * of the last capture are in `chrome.storage.session`.
  *
@@ -10,7 +10,8 @@
  * right before and right after the capture (otherwise `captureVisibleTab` would show whatever
  * tab is in front); and only with the blur the top frame of that tab works out right before the
  * capture (`page/steps-rects`: its own private fields, same-origin frames, other-origin frames
- * whole). When either fails the step is kept without a picture (`noPicture`).
+ * whole), when that page reports the same after it (`sameState`). When any fails the step is kept
+ * without a picture (`noPicture`).
  */
 
 import { CAPTURE_MIN_GAP_MS, PATHS } from '../shared/constants.js';
@@ -26,6 +27,16 @@ import { combineFindings, originPattern, urlMatches } from '../lib/replay-check.
 
 const LAST_SHOT_KEY = 'lastShotAt';
 const LAST_SHOT_TAB_KEY = 'lastShotTab';
+/** The page the last picture shows (`viewId()` of its top frame). */
+const LAST_SHOT_VIEW_KEY = 'lastShotView';
+/**
+ * Captures asked for, dropped ones too, counted as Chrome does: two within a second of the first,
+ * a third is refused. `{ from: number, count: number }`.
+ */
+const CAPTURES_KEY = 'captures';
+const CAPTURES_PER_WINDOW = 2;
+/** Chrome's second, and a little more for the way there. */
+const CAPTURE_WINDOW_MS = 1010;
 /** How long the top frame may take to answer `page/steps-rects`. */
 const RECTS_REPLY_MS = 1500;
 const MAX_RECTS = 500;
@@ -64,20 +75,38 @@ function cleanRects(list) {
   return out;
 }
 
+/** @typedef {import('../page/steps-core.js').TopState} TopState */
+
 /**
- * Asks the top frame of the tab for the blur of a picture taken now.
+ * True when nothing the blur depends on changed between two answers of the top frame: a picture
+ * taken in between shows private fields only where the blur is.
+ * @param {TopState} a
+ * @param {TopState} b
+ */
+const sameState = (a, b) =>
+  a.view === b.view && a.changes === b.changes &&
+  a.viewport.width === b.viewport.width && a.viewport.height === b.viewport.height &&
+  a.viewport.devicePixelRatio === b.viewport.devicePixelRatio &&
+  JSON.stringify(cleanRects(a.rects)) === JSON.stringify(cleanRects(b.rects));
+
+/** @param {string} view @returns {string} The document part of a `viewId()`. */
+const docOf = (view) => view.slice(0, view.indexOf(':'));
+
+/**
+ * Asks the top frame of the tab for the blur of a picture.
  * @param {number} tabId
  * @param {string} sessionId
- * @returns {Promise<{ rects: { x: number, y: number, width: number, height: number }[], viewport: { width: number, height: number, devicePixelRatio: number } }|null>}
+ * @param {boolean} settled True before a picture: the answer comes when the state is on the screen.
+ * @returns {Promise<TopState|null>}
  *   null when the picture must not be taken (no answer, page too big to finish in time, tab
  *   hidden, or a bad answer).
  */
-async function topFrameBlur(tabId, sessionId) {
+async function topFrameBlur(tabId, sessionId, settled) {
   /** @type {Record<string, unknown>} */
   let reply;
   try {
     reply = await Promise.race([
-      send(TARGET.PAGE, MSG.STEPS_RECTS, { sessionId }, { tabId, frameId: 0 }),
+      send(TARGET.PAGE, MSG.STEPS_RECTS, { sessionId, settled }, { tabId, frameId: 0 }),
       new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), RECTS_REPLY_MS)),
     ]);
   } catch {
@@ -91,9 +120,13 @@ async function topFrameBlur(tabId, sessionId) {
     finite(vp['width']) && vp['width'] >= 1 && vp['width'] <= 20000 &&
     finite(vp['height']) && vp['height'] >= 1 && vp['height'] <= 20000 &&
     finite(vp['devicePixelRatio']) && vp['devicePixelRatio'] > 0 && vp['devicePixelRatio'] <= 10;
-  if (!rects || !vpOk) return null;
+  const view = reply['view'];
+  const changes = reply['changes'];
+  if (!rects || !vpOk || typeof view !== 'string' || typeof changes !== 'number') return null;
   return {
     rects,
+    view,
+    changes,
     viewport: {
       width: /** @type {number} */ (vp['width']),
       height: /** @type {number} */ (vp['height']),
@@ -115,6 +148,72 @@ async function topFrameBlur(tabId, sessionId) {
 let chain = Promise.resolve();
 /** @type {Promise<unknown>} */
 let adds = Promise.resolve();
+/** Pictures asked for that have not begun: a second try never makes them wait. */
+let waiting = 0;
+
+/**
+ * Runs `take` when the pictures before it are done.
+ * @template T
+ * @param {() => Promise<T>} take
+ * @returns {Promise<T>}
+ */
+function inTurn(take) {
+  waiting += 1;
+  const run = chain.then(() => {
+    waiting -= 1;
+    return take();
+  });
+  chain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/** How long Stop waits for the steps still here (contracts 5.4). */
+const DRAIN_MS = 2000;
+
+/**
+ * Stop: waits until every step that arrived was handed to the recorder, at most DRAIN_MS.
+ * @returns {Promise<void>}
+ */
+export async function drainSteps() {
+  const end = Date.now() + DRAIN_MS;
+  /** @type {Promise<unknown>|null} */
+  let seen = null;
+  // Again when another one arrived meanwhile.
+  while (seen !== adds && Date.now() < end) {
+    seen = adds;
+    /** @type {ReturnType<typeof setTimeout>|undefined} */
+    let timer;
+    await Promise.race([seen, new Promise((resolve) => (timer = setTimeout(resolve, end - Date.now())))]);
+    clearTimeout(timer);
+  }
+}
+
+/** @param {number} now @returns {Promise<{ from: number, count: number }>} The captures of this second. */
+async function capturesAt(now) {
+  const last = /** @type {{ from: number, count: number }|undefined} */ ((await chrome.storage.session.get(CAPTURES_KEY))[CAPTURES_KEY]);
+  return last && Math.abs(now - last.from) < CAPTURE_WINDOW_MS ? last : { from: now, count: 0 };
+}
+
+/** @returns {Promise<number>} How long until Chrome allows another capture (0: now). */
+async function captureWait() {
+  const now = Date.now();
+  const { from, count } = await capturesAt(now);
+  return count < CAPTURES_PER_WINDOW ? 0 : from + CAPTURE_WINDOW_MS - now;
+}
+
+/**
+ * `captureVisibleTab`, counted. Captures are taken one at a time (`chain`).
+ * @param {number} windowId
+ * @param {chrome.extensionTypes.ImageDetails} options
+ * @returns {Promise<string|null>} null when Chrome refuses (restricted page, window not visible).
+ */
+async function capture(windowId, options) {
+  const at = Date.now();
+  const png = chrome.tabs.captureVisibleTab(windowId, options).catch(() => null);
+  const { from, count } = await capturesAt(at);
+  await chrome.storage.session.set({ [CAPTURES_KEY]: { from, count: count + 1 } });
+  return png;
+}
 /** How long the page host may take to hide Shuttle's frames for a picture. */
 const UI_HIDE_REPLY_MS = 400;
 /** How long a picture taken at `pointerdown` (`sw/step-preshot`) waits for its step. */
@@ -123,15 +222,49 @@ const PRESHOT_MS = 1000;
 /**
  * The picture taken at the last `pointerdown` or Enter, for the step it makes (and the typing it
  * ends). Held for at most PRESHOT_MS; a restarted worker simply takes a new picture. `reuse`: no
- * picture was taken because one of this tab was taken under CAPTURE_MIN_GAP_MS before (Chrome
+ * picture was taken because one of this page was taken under CAPTURE_MIN_GAP_MS before (Chrome
  * allows 2 a second); the step reuses that one, also when its page is gone by the time it arrives.
- * @type {{ tabId: number, documentId: string, at: number } & ({ reuse: true } | { reuse: false, png: string,
+ * @type {{ tabId: number, view: string, at: number } & ({ reuse: true } | { reuse: false, png: string,
  *   rects: { x: number, y: number, width: number, height: number }[],
  *   viewport: { width: number, height: number, devicePixelRatio: number } })|null}
  */
 let preshot = null;
 /** When the last preshot was asked for (at most one every CAPTURE_MIN_GAP_MS). */
 let preshotAskedAt = 0;
+/** The last state of the page that went away after its preshot was asked for (`sw/step-left`). @type {TopState|null} */
+let left = null;
+/** How long that state may take to arrive. */
+const LEFT_REPLY_MS = 200;
+
+/**
+ * `sw/step-left`.
+ * @param {TopState} msg
+ * @returns {Promise<Record<string, never>>}
+ */
+export async function onStepLeft(msg) {
+  left = msg;
+  return {};
+}
+
+/**
+ * True when a preshot finished at `doneAt` can only show the page as it was when it was asked for:
+ * the page says so now, or it is gone, said so when it went, and the next one had not painted yet.
+ * @param {number} tabId
+ * @param {string} documentId
+ * @param {string} sessionId
+ * @param {TopState} asked
+ * @param {number} doneAt Epoch ms.
+ * @returns {Promise<boolean>}
+ */
+async function unchangedSince(tabId, documentId, sessionId, asked, doneAt) {
+  const now = await topFrameBlur(tabId, sessionId, false);
+  if (now && docOf(now.view) === docOf(asked.view)) return sameState(now, asked);
+  if (!(await onlyShows(tabId, documentId, doneAt))) return false;
+  for (let waited = 0; waited < LEFT_REPLY_MS && left?.view !== asked.view; waited += 20) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return left !== null && sameState(left, asked);
+}
 
 /**
  * True when a picture finished at `doneAt` can only show the page `documentId`: it is still the
@@ -224,16 +357,13 @@ async function coverRects(png, rects, cssWidth) {
  * `sw/step-preshot`: the top frame of the recorded tab is about to make a step (`pointerdown`, or
  * Enter in a text field) and may open another page right after; the picture is taken now, with the
  * blur the page worked out now.
- * @param {{ sessionId: string, rects: { x: number, y: number, width: number, height: number }[],
- *   uiRects: { x: number, y: number, width: number, height: number }[],
- *   viewport: { width: number, height: number, devicePixelRatio: number } }} msg
+ * @param {TopState & { sessionId: string,
+ *   uiRects: { x: number, y: number, width: number, height: number }[] }} msg
  * @param {chrome.runtime.MessageSender} sender A content script (checked by routeCheck).
  * @returns {Promise<Record<string, never>>}
  */
 export function onStepPreshot(msg, sender) {
-  const run = chain.then(() => takePreshot(msg, sender));
-  chain = run.then(() => undefined, () => undefined);
-  return run.then(() => ({}));
+  return inTurn(() => takePreshot(msg, sender)).then(() => ({}));
 }
 
 /**
@@ -246,18 +376,22 @@ async function takePreshot(msg, sender) {
   const documentId = sender.documentId;
   if (!tab || typeof tab.id !== 'number' || sender.frameId !== 0 || typeof documentId !== 'string') return;
   const asked = Date.now();
-  const [rec, inFront, stored] = await Promise.all([
+  const [rec, inFront, stored, wait] = await Promise.all([
     getRecState(),
     isTabInFront(tab.id),
-    chrome.storage.session.get([LAST_SHOT_KEY, LAST_SHOT_TAB_KEY]),
+    chrome.storage.session.get([LAST_SHOT_KEY, LAST_SHOT_TAB_KEY, LAST_SHOT_VIEW_KEY]),
+    captureWait(),
   ]);
   if (!rec || rec.sessionId !== msg.sessionId || !rec.captureSteps || rec.state !== 'recording' || !inFront) return;
   if (rec.tabId !== null ? tab.id !== rec.tabId : !tab.active) return;
-  // A picture this recent (Chrome allows 2 a second): the step reuses it, even when a link opens
-  // the next page before the step arrives. The frames the page hid for the picture come back.
-  const recentShot = asked - Number(stored[LAST_SHOT_KEY] ?? 0) < CAPTURE_MIN_GAP_MS && stored[LAST_SHOT_TAB_KEY] === tab.id;
-  if (recentShot || asked - preshotAskedAt < CAPTURE_MIN_GAP_MS) {
-    preshot = { tabId: tab.id, documentId, at: asked, reuse: true };
+  // A picture of this page this recent (Chrome allows 2 a second): the step reuses it, even when a
+  // link opens the next page before the step arrives. The frames the page hid for the picture come
+  // back. Without one, a preshot of this page that no step used yet (the page cancelled the key)
+  // stays; otherwise the step takes its own picture.
+  const recentShot = isRecent(stored, tab.id, msg.view, asked);
+  if (recentShot || wait > 0 || asked - preshotAskedAt < CAPTURE_MIN_GAP_MS) {
+    if (recentShot) preshot = { tabId: tab.id, view: msg.view, at: asked, reuse: true };
+    else if (preshot?.reuse || preshot?.view !== msg.view) preshot = null;
     if (rec.tabId !== null) void shotUi(rec.sessionId, tab.id, false);
     return;
   }
@@ -266,19 +400,31 @@ async function takePreshot(msg, sender) {
   if (!rects || !uiRects) return;
   preshotAskedAt = asked;
   preshot = null;
+  left = null;
   // At once: the next page can replace this one within 20 ms, so there is no waiting for the page
   // to paint Shuttle's frames hidden (it hid them when it asked); their place is painted over.
   // JPEG: encoded several times faster than PNG, so the picture is known to be done sooner (it
   // goes on as PNG; the stored step picture is WebP anyway).
-  const png = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 95 }).catch(() => null);
+  const png = await capture(tab.windowId, { format: 'jpeg', quality: 95 });
   const doneAt = Date.now();
   if (rec.tabId !== null) void shotUi(rec.sessionId, tab.id, false);
-  if (!png || !(await isTabInFront(tab.id)) || !(await onlyShows(tab.id, documentId, doneAt))) return;
+  if (!png || !(await isTabInFront(tab.id)) || !(await unchangedSince(tab.id, documentId, rec.sessionId, msg, doneAt))) return;
   // Shuttle's frames may not be painted hidden yet: their place is painted over.
   const clean = await coverRects(png, uiRects, msg.viewport.width).catch(() => null);
   if (!clean) return;
-  preshot = { tabId: tab.id, documentId, reuse: false, png: clean, rects, viewport: msg.viewport, at: doneAt };
+  preshot = { tabId: tab.id, view: msg.view, reuse: false, png: clean, rects, viewport: msg.viewport, at: doneAt };
 }
+
+/**
+ * True when the last picture is of this page and under 500 ms old: a step reuses it.
+ * @param {Record<string, unknown>} stored
+ * @param {number} tabId
+ * @param {string|undefined} view The page of the step.
+ * @param {number} now
+ */
+const isRecent = (stored, tabId, view, now) =>
+  now - Number(stored[LAST_SHOT_KEY] ?? 0) < CAPTURE_MIN_GAP_MS && stored[LAST_SHOT_TAB_KEY] === tabId &&
+  view !== undefined && stored[LAST_SHOT_VIEW_KEY] === view;
 
 /**
  * Hides (or shows again) Shuttle's own frames in the tab (pill, bubble) for a step picture, so
@@ -345,13 +491,12 @@ export async function stopSteps(rec) {
 
 /**
  * `sw/step-event` from a steps script.
- * @param {{ sessionId: string, event: StepEvent }} msg
+ * @param {{ sessionId: string, event: StepEvent, view: string, ownPage: boolean }} msg
  * @param {chrome.runtime.MessageSender} sender A content script (checked by routeCheck).
  * @returns {Promise<{ accepted: boolean }>}
  */
 export function onStepEvent(msg, sender) {
-  const shot = chain.then(() => takeShot(msg, sender));
-  chain = shot.then(() => undefined, () => undefined);
+  const shot = inTurn(() => takeShot(msg, sender));
   const run = adds.then(() => shot).then((fields) => (fields ? addStep(fields) : { accepted: false }));
   adds = run.then(() => undefined, () => undefined);
   return run;
@@ -371,8 +516,47 @@ async function addStep(fields) {
 }
 
 /**
+ * Takes one picture of the tab in front.
+ * @param {RecState} rec
+ * @param {chrome.tabs.Tab} tab
+ * @param {{ view: string, ownPage: boolean }} msg The page the step was made on.
+ * @param {boolean} top The step was made in the top frame.
+ * @returns {Promise<{ png: string, at: number, blur: TopState }|'changed'|null>} 'changed': the
+ *   page was not the same before and after it.
+ */
+async function takePicture(rec, tab, msg, top) {
+  const tabId = /** @type {number} */ (tab.id);
+  const wait = await captureWait();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  // Tab and steps-only sessions show Shuttle's frames in the tab: hidden for the picture (in a
+  // tab video they vanish for the few frames this takes; a clean picture matters more).
+  const ownUi = rec.tabId !== null;
+  const [blur, hiddenIn] = await Promise.all([
+    topFrameBlur(tabId, rec.sessionId, true),
+    ownUi ? shotUi(rec.sessionId, tabId, true) : null,
+  ]);
+  /** @type {string|null} */
+  let png = null;
+  // A step of the top page: the picture must be of that document (a new page that answered for it
+  // would give a picture of itself) and, for a step that can open a page, of the same address.
+  const ownPage = blur && (!top || (docOf(blur.view) === docOf(msg.view) && (!msg.ownPage || blur.view === msg.view)));
+  // A step without a picture when this fails (restricted page, window not visible).
+  if (blur && ownPage) png = await capture(tab.windowId, { format: 'png' });
+  const at = Date.now();
+  // The page must say the same after the picture as before it: otherwise a private field may be
+  // where the blur is not.
+  const after = png ? await topFrameBlur(tabId, rec.sessionId, false) : null;
+  // The page that hid the frames must still be there after the picture: otherwise a link may
+  // have opened another page in between, and the picture could show it with this page's blur.
+  const samePage = !ownUi || ((await shotUi(rec.sessionId, tabId, false)) === hiddenIn && hiddenIn !== null);
+  // Still the tab in front? Otherwise the picture may be of another tab: dropped.
+  if (!blur || !png || !after || !samePage || !(await isTabInFront(tabId))) return null;
+  return sameState(blur, after) ? { png, at, blur } : 'changed';
+}
+
+/**
  * Checks a step event and takes its picture.
- * @param {{ sessionId: string, event: StepEvent }} msg
+ * @param {{ sessionId: string, event: StepEvent, view: string, ownPage: boolean }} msg
  * @param {chrome.runtime.MessageSender} sender
  * @returns {Promise<Record<string, unknown>|null>} The fields of `off/step-add`, or null when the
  *   event is not accepted.
@@ -381,7 +565,8 @@ async function takeShot(msg, sender) {
   const rec = await getRecState();
   const tab = sender.tab;
   if (!rec || !tab || typeof tab.id !== 'number' || rec.sessionId !== msg.sessionId) return null;
-  if (!rec.captureSteps || rec.state !== 'recording') return null;
+  // A step made before Stop is still taken while the recording stops (`clockAt`: the moment of Stop).
+  if (!rec.captureSteps || !(rec.state === 'recording' || (rec.state === 'stopping' && msg.event.atMs <= rec.clockAt))) return null;
   // Tab and steps-only sessions: the recorded tab only. Screen mode: the active tab only.
   if (rec.tabId !== null ? tab.id !== rec.tabId : !tab.active) return null;
 
@@ -391,15 +576,23 @@ async function takeShot(msg, sender) {
   let shotRects = null;
   /** @type {{ width: number, height: number, devicePixelRatio: number }|null} */
   let shotViewport = null;
+  /** When the picture was taken (epoch ms). @type {number|null} */
+  let shotAt = null;
   let reuseLast = false;
   const now = Date.now();
+  const top = sender.frameId === 0;
   const [stored, inFront] = await Promise.all([
-    chrome.storage.session.get([LAST_SHOT_KEY, LAST_SHOT_TAB_KEY]),
+    chrome.storage.session.get([LAST_SHOT_KEY, LAST_SHOT_TAB_KEY, LAST_SHOT_VIEW_KEY]),
     isTabInFront(tab.id),
   ]);
-  const last = Number(stored[LAST_SHOT_KEY] ?? 0);
+  // A step in a frame does not know the top page: that one is asked, only when it matters.
+  const view = top
+    ? msg.view
+    : now - Number(stored[LAST_SHOT_KEY] ?? 0) < CAPTURE_MIN_GAP_MS
+      ? (await topFrameBlur(tab.id, rec.sessionId, false))?.view
+      : undefined;
   const pre = preshot;
-  if (pre && pre.tabId === tab.id && pre.documentId === sender.documentId && now - pre.at < PRESHOT_MS) {
+  if (pre && pre.tabId === tab.id && top && pre.view === msg.view && now - pre.at < PRESHOT_MS) {
     // The picture taken at this step's `pointerdown` (or Enter), on this same page: the page may
     // be gone by now (a link or a form opened the next one).
     preshot = null;
@@ -407,51 +600,27 @@ async function takeShot(msg, sender) {
       reuseLast = true;
     } else {
       screenshot = pre.png;
+      shotAt = pre.at;
       const own = cleanRects(msg.event.privateRects) ?? [];
       shotRects = [...pre.rects, ...own].slice(0, 2 * MAX_RECTS);
       shotViewport = pre.viewport;
-      await chrome.storage.session.set({ [LAST_SHOT_KEY]: now, [LAST_SHOT_TAB_KEY]: tab.id });
+      await chrome.storage.session.set({ [LAST_SHOT_KEY]: now, [LAST_SHOT_TAB_KEY]: tab.id, [LAST_SHOT_VIEW_KEY]: pre.view });
     }
-  } else if (inFront && now - last < CAPTURE_MIN_GAP_MS && stored[LAST_SHOT_TAB_KEY] === tab.id) {
+  } else if (inFront && isRecent(stored, tab.id, view, now)) {
     reuseLast = true;
   } else if (inFront) {
-    // Tab and steps-only sessions show Shuttle's frames in the tab: hidden for the picture (in a
-    // tab video they vanish for the few frames this takes; a clean picture matters more).
-    const ownUi = rec.tabId !== null;
-    const [blur, hiddenIn] = await Promise.all([
-      topFrameBlur(tab.id, rec.sessionId),
-      ownUi ? shotUi(rec.sessionId, tab.id, true) : null,
-    ]);
-    /** @type {string|null} */
-    let png = null;
-    if (blur) {
-      // A step without a picture when this fails (restricted page, window not visible).
-      png = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' }).catch(() => null);
-    }
-    const doneAt = Date.now();
-    if (ownUi) {
-      // The page that hid the frames must still be there after the picture: otherwise a link may
-      // have opened another page in between, and the picture could show it with this page's blur.
-      const shownIn = await shotUi(rec.sessionId, tab.id, false);
-      if (hiddenIn === null || shownIn !== hiddenIn) png = null;
-    }
-    // A step of the top page: the picture must be of that page (a new page that answered for it
-    // would give a picture of itself).
-    if (png && sender.frameId === 0 && !(await onlyShows(tab.id, sender.documentId, doneAt))) png = null;
-    if (blur && png) {
-      try {
-        // Still the tab in front? Otherwise the picture may be of another tab: dropped.
-        if (await isTabInFront(tab.id)) {
-          screenshot = png;
-          // The blur of this picture: the top frame's, plus the event's own (never less).
-          const own = cleanRects(msg.event.privateRects) ?? [];
-          shotRects = [...blur.rects, ...own].slice(0, 2 * MAX_RECTS);
-          shotViewport = blur.viewport;
-          await chrome.storage.session.set({ [LAST_SHOT_KEY]: now, [LAST_SHOT_TAB_KEY]: tab.id });
-        }
-      } catch {
-        screenshot = null; // A step without a picture (restricted page, window not visible).
-      }
+    let taken = await takePicture(rec, tab, msg, top);
+    // The page changed around the picture: once more, unless another step waits for its own. Only
+    // of the page (address) the step was made on: the second one is later.
+    if (taken === 'changed' && waiting === 0) taken = await takePicture(rec, tab, { ...msg, ownPage: true }, top);
+    if (taken !== null && taken !== 'changed') {
+      screenshot = taken.png;
+      shotAt = taken.at;
+      // The blur of this picture: the top frame's, plus the event's own (never less).
+      const own = cleanRects(msg.event.privateRects) ?? [];
+      shotRects = [...taken.blur.rects, ...own].slice(0, 2 * MAX_RECTS);
+      shotViewport = taken.blur.viewport;
+      await chrome.storage.session.set({ [LAST_SHOT_KEY]: taken.at, [LAST_SHOT_TAB_KEY]: tab.id, [LAST_SHOT_VIEW_KEY]: taken.blur.view });
     }
   }
   const noPicture = !reuseLast && screenshot === null;
@@ -462,6 +631,7 @@ async function takeShot(msg, sender) {
     reuseLast,
     shotRects,
     shotViewport,
+    shotAt,
     noPicture,
   };
 }

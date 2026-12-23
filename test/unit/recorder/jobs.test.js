@@ -229,3 +229,33 @@ test('wake runs stuck jobs of one video now, but not the daily transcript limit'
   assert.equal(store.jobs.get('v_b:publish')?.runAfter, later);
   queue.stop();
 });
+
+test('a job queued as first runs before the transcript parts and does not wait for the daily limit', async () => {
+  const store = memoryStore();
+  /** @type {string[]} */
+  const ran = [];
+  const queue = createJobQueue({
+    store,
+    handlers: {
+      transcribe: async (job) => {
+        ran.push(job.id);
+        throw new ShuttleError(ERR.E_AI_LIMIT, 'limit');
+      },
+      publish: async (job) => void ran.push(job.id),
+      stitch: async (job) => void ran.push(job.id),
+    },
+  });
+  // Written before the queue runs, like parts that waited for the server.
+  for (const n of [0, 1]) await store.queueJob({ id: `v_a:transcribe:${n}`, videoId: 'v_a', type: 'transcribe', state: 'pending', attempts: 0, runAfter: 0, version: 0, error: null });
+  await queue.queue('v_a', 'publish', undefined, { first: true });
+  await queue.drain();
+  assert.deepEqual(ran, ['v_a:publish', 'v_a:transcribe:0', 'v_a:transcribe:1']);
+  assert.equal(store.jobs.get('v_a:publish')?.state, 'done');
+  // Queued again without it (by `stitch`): in its usual place, after the transcript.
+  ran.length = 0;
+  await store.queueJob({ id: 'v_a:stitch', videoId: 'v_a', type: 'stitch', state: 'pending', attempts: 0, runAfter: 0, version: 0, error: null });
+  await queue.queue('v_a', 'publish');
+  await queue.drain();
+  assert.deepEqual(ran, ['v_a:stitch', 'v_a:publish']);
+  queue.stop();
+});

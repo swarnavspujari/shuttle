@@ -2,7 +2,8 @@
 /** GET /v/{slug}: the viewer page, or the gate / state page the common gate picks (10.7). */
 import { fileKey } from '../storage.js';
 import { htmlResponse } from '../viewer/layout.js';
-import { shotSize, stepsFromPattern, transcriptFrom, viewerDocument } from '../viewer/page.js';
+import { shotSize, stepsFromPattern, transcriptFrom, viewerDocument, windowText } from '../viewer/page.js';
+import { summaryFrom } from '../viewer/summary.js';
 import { gate, isMediaRemoved } from './viewer-gate.js';
 
 /** @typedef {import('../types.js').RouteContext} RouteContext */
@@ -51,7 +52,8 @@ export async function page(rc) {
     shot: shotSize(pattern),
     // The column does not exist on a 0.2 database: undefined is "not removed".
     mediaRemoved: isMediaRemoved(v),
-    goal: pattern && typeof pattern.goal === 'string' ? pattern.goal : '',
+    window: windowText(pattern),
+    summary: summaryFrom(pattern, v.title),
     link: `${new URL(rc.request.url).origin}/v/${v.slug}`,
   });
   return htmlResponse(doc);

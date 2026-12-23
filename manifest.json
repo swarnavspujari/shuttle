@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Shuttle",
   "short_name": "Shuttle",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Record your screen, trim, and send a private link with a transcript and a step-by-step guide.",
   "minimum_chrome_version": "120",
   "incognito": "not_allowed",

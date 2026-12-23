@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeEnv, call, readyVideo, createVideo, putFile, webp } from './helpers.js';
 import { chaptersFrom, chaptersVtt, vttTime } from '../src/viewer/chapters.js';
-import { stepsFromPattern } from '../src/viewer/page.js';
+import { stepsFromPattern, windowText } from '../src/viewer/page.js';
+import { startAddress, summaryFrom, summaryHtml } from '../src/viewer/summary.js';
 
 const PATTERN = JSON.parse(readFileSync(new URL('./fixtures/pattern.json', import.meta.url), 'utf8'));
 const XSS = '<script>alert(1)</script>';
@@ -299,9 +300,122 @@ test('steps-only link with a transcript: the transcript section, times as text, 
   assert.ok(!t2.includes('panel-transcript'));
 });
 
+// --- The summary under the title ----------------------------------------------------------------
+
+/** Label -> value text of the summary on a page. @param {string} text */
+const summaryRows = (text) =>
+  Object.fromEntries([...text.matchAll(/<dt>([^<]*)<\/dt><dd>(.*?)<\/dd>/gs)].map((m) => [m[1], m[2].replace(/<li>/g, '|').replace(/<[^>]*>/g, '')]));
+
+/** The page of a steps-only link with this pattern.json. @param {any} p @param {string} [title] */
+async function pageWith(p, title = 'Create an R2 bucket') {
+  const { env } = makeEnv();
+  const { video } = await createVideo(env, { kind: 'steps', media: null, title });
+  await sendPattern(env, video.id, JSON.stringify(p));
+  return (await call(env, 'GET', `/v/${video.slug}`)).text();
+}
+
+test('summary, full Pattern: goal, done when, before you start, start at, recorded; on a video and a steps-only page', async () => {
+  const { env } = makeEnv();
+  const v = await readyVideo(env);
+  assert.ok(!(await (await call(env, 'GET', `/v/${v.slug}`)).text()).includes('v-summary'), 'no Pattern, no summary');
+  await sendPattern(env, v.id, JSON.stringify(PATTERN));
+  for (const text of [await (await call(env, 'GET', `/v/${v.slug}`)).text(), await pageWith(PATTERN)]) {
+    const rows = summaryRows(text);
+    assert.deepEqual(Object.keys(rows), ['Goal', 'Done when', 'Before you start', 'Start at', 'Recorded']);
+    assert.equal(rows.Goal, 'Create an R2 storage bucket named &quot;team-videos&quot; in the Cloudflare dashboard.');
+    assert.equal(rows['Before you start'], '|You need a login for dash.cloudflare.com.|Have ready: the email address for &quot;Email&quot; (step 1) and the password for &quot;Password&quot; (step 2).');
+    assert.equal(rows.Recorded, '13 Dec 2026 · Chrome 131 · 1440 x 900 window · Shuttle 0.1.0');
+    assert.ok(text.includes('<a class="v-start" href="https://dash.cloudflare.com/login" title="https://dash.cloudflare.com/login" target="_blank" rel="noopener noreferrer">'));
+    assert.ok(!text.includes('style='), 'no inline style (CSP)');
+    assert.ok(text.indexOf('v-summary') < text.indexOf('<main'));
+  }
+});
+
+test('summary: a goal that repeats the title is left out; a Pattern with nothing to say shows no block or empty label', async () => {
+  const text = await pageWith({ ...PATTERN, goal: ' create an  R2 bucket. ' });
+  assert.ok(!('Goal' in summaryRows(text)));
+  assert.equal(summaryFrom({ goal: 'Old name', title: 'Old name' }, 'New name'), null, 'the link was renamed, the goal still repeats the first title');
+  const bare = await pageWith({ schema: 'shuttle.pattern', schemaVersion: 1, steps: PATTERN.steps });
+  assert.ok(!bare.includes('v-summary') && !bare.includes('<dt>'));
+  assert.ok(!bare.includes('data-window'));
+  for (const junk of [null, [], 'x', 5, { recordedWith: 5, viewport: 'x', preconditions: 'x', hiddenValues: [null, 3], startUrl: 7, goal: {} }]) {
+    assert.equal(summaryFrom(junk, 't'), null);
+  }
+  assert.equal(summaryFrom({ createdAt: '2026-12-13T15:04:11.000Z' }, 't'), null, 'the date alone is already in the line under the title');
+  const size = (/** @type {number} */ devicePixelRatio) => summaryFrom({ recordedWith: { browser: 'Chrome 131' }, viewport: { width: 1280, height: 720, devicePixelRatio } }, 't')?.recorded;
+  assert.equal(size(1), 'Chrome 131', 'the size written when none was recorded is not stated');
+  assert.equal(size(2), 'Chrome 131 · 1280 x 720 window');
+  assert.equal(summaryFrom({ createdAt: 'nonsense', recordedWith: { browser: 'Chrome 131' } }, 't')?.recorded, 'Chrome 131');
+});
+
+test('summary: hostile text is escaped and an address that is not http(s) is never linked or shown', async () => {
+  const text = await pageWith({
+    ...PATTERN, goal: XSS, expectedResult: `${XSS}\u202e`, preconditions: [XSS], startUrl: 'javascript:alert(1)',
+    hiddenValues: [{ step: 1, kind: XSS, field: XSS }], recordedWith: { app: 'x', version: XSS, browser: XSS },
+  });
+  assert.equal([...text.matchAll(/<script/g)].length, 1, 'only viewer.js');
+  assert.ok(!text.includes('javascript:') && !text.includes('\u202e'));
+  assert.ok(!('Start at' in summaryRows(text)));
+  for (const bad of ['data:text/html,x', 'file:///C:/x', ' JaVaScRiPt:alert(1)', 'java\nscript:alert(1)', '//evil.test', '', null]) assert.equal(startAddress(bad), null, String(bad));
+  const quote = String(summaryHtml(summaryFrom({ startUrl: 'https://a.test/"onmouseover="x' }, 't')));
+  assert.ok(!/href="[^"]*" ?onmouseover/.test(quote));
+});
+
+test('summary: the start address is short on screen but the host is always whole; hidden parts are not linked', () => {
+  const long = startAddress(`https://bank.test.${'a'.repeat(60)}.evil.test/${'p'.repeat(80)}?q=1`);
+  assert.ok(long?.short.startsWith(`bank.test.${'a'.repeat(60)}.evil.test/ppp`) && long.short.endsWith('p…'));
+  assert.ok(long?.full.endsWith('?q=1'));
+  assert.equal(startAddress('https://user:pw@a.test/')?.full, 'https://a.test/');
+  assert.equal(startAddress('https://a.test/')?.short, 'a.test');
+  const open = ['http', '://a.test/x'].join('');
+  assert.equal(startAddress(open)?.short, open, 'not https: said on screen');
+  assert.ok(startAddress(`https://a.test/${'p'.repeat(2048 - 15)}`));
+  assert.equal(startAddress(`https://a.test/${'p'.repeat(2049 - 15)}`), null, 'a cut address would be another address');
+  const hidden = startAddress('https://a.test/[hidden]/x');
+  assert.equal(hidden?.href, null);
+  assert.ok(!String(summaryHtml(summaryFrom({ startUrl: 'https://a.test/[hidden]/x' }, 't'))).includes('<a '));
+});
+
+test('summary: sites and repeated values are joined, and a long list of values is cut short', () => {
+  const s = summaryFrom({
+    preconditions: ['The user is signed in to a.test if the site needs it.', 'The user is signed in to b.test if the site needs it.', 'Have the invoice open.'],
+    hiddenValues: [...[2, 5].map((step) => ({ step, kind: 'code', field: 'PIN' })), { step: 3, kind: 'card', field: 'Expiry' }, ...Array.from({ length: 9 }, (_, i) => ({ step: 10 + i, kind: 'custom', field: `F${i}` }))],
+  }, 't');
+  assert.deepEqual(s?.before.slice(0, 2), ['Sign in to a.test and b.test if the site needs it.', 'Have the invoice open.']);
+  assert.match(s?.before[2] ?? '', /^Have ready: the code for "PIN" \(steps 2 and 5\), the card details for "Expiry" \(step 3\), .* and 5 more \(the steps say which\)\.$/);
+});
+
+test('the page points an agent at ai.md and pattern.json, only when they are there and never from the password page', async () => {
+  const { env } = makeEnv();
+  const v = await readyVideo(env, { link: { password: { salt: 'AAAAAAAAAAAAAAAAAAAAAA', iterations: 600000, key: 'k'.repeat(43) } } });
+  await sendPattern(env, v.id, JSON.stringify(PATTERN));
+  await putFile(env, v.id, 'ai.md', '# x', 'text/markdown');
+  const gate = await (await call(env, 'GET', `/v/${v.slug}`)).text();
+  assert.ok(!/rel="alternate"|v-summary|ai\.md|pattern\.json/.test(gate));
+  const open = await readyVideo(env);
+  assert.ok(!(await (await call(env, 'GET', `/v/${open.slug}`)).text()).includes('rel="alternate"'));
+  await sendPattern(env, open.id, JSON.stringify(PATTERN));
+  await putFile(env, open.id, 'ai.md', '# x', 'text/markdown');
+  const text = await (await call(env, 'GET', `/v/${open.slug}`)).text();
+  assert.ok(text.includes(`<link rel="alternate" type="text/markdown" href="/v/${open.slug}/ai.md" title="Text for AI">`));
+  assert.ok(text.includes(`<link rel="alternate" type="application/json" href="/v/${open.slug}/pattern.json" title="Steps file">`));
+});
+
 // --- Print --------------------------------------------------------------------------------------
 
-test('Print or save as PDF: a labelled button for JS only, shown when there are steps; goal and link only for the printout', async () => {
+test('the crop data: the element of each step and the recorded window, only as whole numbers', async () => {
+  const text = await pageWith(PATTERN);
+  assert.ok(text.includes('data-window="1440"'));
+  assert.ok(text.includes('data-step="5" data-box="1186 148 134 36"'));
+  const box = (/** @type {any} */ bbox) => stepsFromPattern({ steps: [{ target: { bbox } }] })[0].box;
+  assert.equal(box({ x: -4, y: 0, width: 10, height: 5 }), '-4 0 10 5');
+  for (const bad of [null, 'x', {}, { x: 1, y: 1, width: 0, height: 5 }, { x: '1"', y: 1, width: 5, height: 5 }, { x: 1.5, y: 1, width: 5, height: 5 }]) assert.equal(box(bad), null);
+  assert.equal(stepsFromPattern({ steps: [{}, null, { target: null }] })[2].box, null);
+  assert.equal(windowText({ viewport: { width: 1000, height: 800 } }), '1000');
+  assert.equal(windowText({ viewport: { width: 0, height: 800 } }), null);
+});
+
+test('Print or save as PDF: a labelled button for JS only, shown when there are steps; the link only for the printout', async () => {
   const { env } = makeEnv();
   const v = await readyVideo(env);
   let text = await (await call(env, 'GET', `/v/${v.slug}`)).text();
@@ -309,7 +423,6 @@ test('Print or save as PDF: a labelled button for JS only, shown when there are 
   await sendPattern(env, v.id, JSON.stringify(PATTERN));
   text = await (await call(env, 'GET', `/v/${v.slug}`)).text();
   assert.ok(text.includes('<button class="n-btn" type="button" data-print data-js hidden><span>Print or save as PDF</span></button>'));
-  assert.ok(text.includes('<p class="v-goal v-print-only">Create an R2 storage bucket named &quot;team-videos&quot; in the Cloudflare dashboard.</p>'));
   assert.ok(text.includes(`<span class="v-print-only v-foot-link"> · https://shuttle.test/v/${v.slug}</span>`));
   assert.ok(!/\son[a-z]+=/.test(text) && !text.includes('style='), 'no inline handler or style (CSP)');
 });
@@ -333,6 +446,6 @@ test('viewer.css print block: the light tokens match tokens.css, and the printou
   assert.match(print, /color-scheme: light;/);
   assert.match(print, /\.n-step \{[^}]*break-inside: avoid;/);
   assert.match(print, /\.v-section-title \{[^}]*break-after: avoid;/);
-  assert.match(print, /max-height: 110mm;/);
+  assert.match(print, /max-height: 95mm;/);
   assert.match(print, /\.v-main-video \[data-panel='transcript'\]/, 'the transcript is hidden under the video layout only');
 });

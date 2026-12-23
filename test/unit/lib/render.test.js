@@ -50,6 +50,12 @@ test('pattern-format 4 section 3: facts are left out when unknown, links need a 
   assert.ok(!out.includes('Goal:') && !out.includes('Start at:') && !out.includes('Done when:') && !out.includes('Before you start:'));
 });
 
+test('pattern-format 4 section 3: "Recorded in" leaves out the window size that stands for "not recorded"', () => {
+  const p = structuredClone(GOLDEN_PATTERN);
+  p.viewport = { width: 1280, height: 720, devicePixelRatio: 1 };
+  assert.match(renderAiText(p, { ...GOLDEN_AI_OPTIONS, viewport: null }), /^Recorded in: Chrome 131, Shuttle 0\.1\.0$/m);
+});
+
 test('S-15: not sent to a server, screenshot lines are file names and the text says where the pictures are', () => {
   const ai = renderAiText(GOLDEN_PATTERN, { ...GOLDEN_AI_OPTIONS, link: null, filesBase: null });
   assert.ok(ai.includes('## Steps\n\nScreenshots are in the Pattern folder saved with this guide.\n\n### Step 1'));

@@ -61,6 +61,38 @@ export function onProgress(videoId, callback) {
 }
 
 /**
+ * A wall-clock moment on the recording clock (paused time excluded).
+ * @param {{ at: number, activeMs: number }[]} runs When recording started and each time it went on
+ *   after a pause, with the recording clock at that moment.
+ * @param {number} at Epoch ms. While paused: the moment of the pause. Before the start: 0.
+ * @returns {number}
+ */
+export function activeAtMs(runs, at) {
+  const i = runs.findLastIndex((r) => r.at <= at);
+  const run = runs[i];
+  if (!run) return 0;
+  return Math.min(run.activeMs + (at - run.at), runs[i + 1]?.activeMs ?? Infinity);
+}
+
+/**
+ * The times of a new step on the recording clock.
+ * @param {{ typed: boolean, atMs: number, doneAtMs?: number }} event Epoch ms: when it happened (typing:
+ *   the first input) and, for typing, the last input.
+ * @param {{ nowMs: number, prevMs: number, activeAt: (epochMs: number) => number }} o `nowMs`: the
+ *   recording clock now; `prevMs`: `timestampMs` of the step before.
+ * @returns {{ timestampMs: number, doneMs: number, leftMs?: number }} `timestampMs`: typing has the
+ *   time it began, but never before the step in front of it, so the steps stay in time order.
+ *   `doneMs`: the real moment (typing: its last input), never moved, because a trim or a cut is
+ *   compared with it. `leftMs`: typing, when the field was left.
+ */
+export function stepTimes({ typed, atMs, doneAtMs }, { nowMs, prevMs, activeAt }) {
+  /** @param {number} at */
+  const clock = (at) => Math.min(Math.max(0, Math.round(activeAt(at))), nowMs);
+  if (!typed) return { timestampMs: nowMs, doneMs: clock(atMs) };
+  return { timestampMs: Math.min(Math.max(clock(atMs), prevMs), nowMs), doneMs: clock(doneAtMs ?? atMs), leftMs: nowMs };
+}
+
+/**
  * Time on the recording clock: the active time plus the time since the last update while it is
  * running.
  * @param {RecState} rec
