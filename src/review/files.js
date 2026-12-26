@@ -9,14 +9,18 @@
  */
 
 import { extensionOf, finalContainer } from '../lib/containers.js';
+import { finalIsCurrent } from '../lib/edits.js';
+import { patternFolder } from '../lib/pattern-folder.js';
 import { toPlaywright, toRecorderJson } from '../lib/replay-export.js';
 import { serverLinkOrNull } from '../lib/urls.js';
 import { loadSettings } from '../shared/settings.js';
-import { aiText, db, edits, names, opfs, patternMd, patterns, transcripts, ui } from './deps.js';
+import { aiText, db, edits, names, opfs, patterns, transcripts, ui } from './deps.js';
 
 /** @typedef {import('../shared/types.js').VideoRecord} VideoRecord */
 /** @typedef {import('../shared/types.js').StepRecord} StepRecord */
 /** @typedef {import('../shared/types.js').Transcript} Transcript */
+
+export { finalIsCurrent };
 
 const FOLDER = 'Shuttle';
 
@@ -28,15 +32,6 @@ const FOLDER = 'Shuttle';
  */
 export function videoExtension(video) {
   return extensionOf(finalContainer(video));
-}
-
-/**
- * True when `final.*` is the file of the newest edits (so "Video" can be saved).
- * @param {VideoRecord} video
- * @returns {boolean}
- */
-export function finalIsCurrent(video) {
-  return video.finalEditsVersion >= 0 && video.finalEditsVersion === video.editsVersion;
 }
 
 /** @param {VideoRecord} video @returns {string} */
@@ -97,6 +92,12 @@ async function withToasts(run, doneText) {
  * @param {VideoRecord} video
  */
 export async function saveVideoFile(video) {
+  // The page can be behind: after an undo, the file is the trimmed one until it is made again.
+  const fresh = await db.getVideo(video.id);
+  if (!fresh || !finalIsCurrent(fresh)) {
+    ui.showToast('Preparing your video…');
+    return;
+  }
   const ext = videoExtension(video);
   await withToasts(async () => {
     const file = await opfs.getFile(video.id, `final.${ext}`);
@@ -181,23 +182,13 @@ export async function savePatternFolder(video, transcript) {
     const steps = await db.getSteps(video.id);
     await loadRedaction();
     const pattern = buildPatternFor(video, steps, transcript === undefined ? await storedTranscript(video) : transcript);
-    // Named by position in the Pattern (trimmed-out steps and caused navigations are not in it).
-    const listed = patterns.patternSteps(video, steps);
-    const results = [
-      await download(
-        new Blob([patternMd.renderPatternMarkdown(pattern)], { type: 'text/markdown' }),
-        `${dir}/pattern.md`,
-      ),
-      await download(
-        new Blob([patterns.serializePattern(pattern)], { type: 'application/json' }),
-        `${dir}/pattern.json`,
-      ),
-    ];
-    for (const [i, step] of listed.entries()) {
-      const file = patterns.pictureOf(video, step);
-      if (!file) continue;
-      const shot = await opfs.getFile(video.id, `steps/${file}`);
-      if (shot) results.push(await download(shot, `${dir}/${patterns.screenshotName(i + 1)}`));
+    const { texts, pictures } = patternFolder(video, steps, pattern);
+    /** @type {boolean[]} */
+    const results = [];
+    for (const t of texts) results.push(await download(new Blob([t.text], { type: t.type }), `${dir}/${t.path}`));
+    for (const p of pictures) {
+      const shot = await opfs.getFile(video.id, `steps/${p.file}`);
+      if (shot) results.push(await download(shot, `${dir}/${p.path}`));
     }
     return results.every(Boolean);
   }, `Pattern saved to Downloads/Shuttle/${safeTitle(video)}`);
@@ -227,7 +218,7 @@ export async function saveCaptions(video, transcript) {
  * @returns {string}
  */
 export function textForAi(video, steps, transcript) {
-  const pattern = steps.length > 0 ? buildPatternFor(video, steps, transcript) : null;
+  const pattern = steps.length > 0 || patterns.isBugReport(video) ? buildPatternFor(video, steps, transcript) : null;
   const link = video.remote && !video.remote.revoked ? serverLinkOrNull(video.remote.link, video.remote.origin) : null;
   return aiText.renderAiText(pattern, {
     title: video.title,
@@ -274,12 +265,18 @@ export function aiStepCount(video, steps) {
  * The toast after "Copy for AI" (screens.md 6.5), or null when there was nothing to copy.
  * @param {number} stepCount
  * @param {boolean} hasWords
+ * @param {boolean} [bug] The recording is a bug report.
  * @returns {string|null}
  */
-export function copiedForAiText(stepCount, hasWords) {
-  if (stepCount === 0 && !hasWords) return null;
-  const steps = `${stepCount} ${stepCount === 1 ? 'step' : 'steps'}`;
-  const what = stepCount > 0 && hasWords ? `${steps} and the transcript` : stepCount > 0 ? steps : 'the transcript';
+export function copiedForAiText(stepCount, hasWords, bug = false) {
+  const parts = [
+    ...(bug ? ['the bug report'] : []),
+    ...(stepCount > 0 ? [`${stepCount} ${stepCount === 1 ? 'step' : 'steps'}`] : []),
+    ...(hasWords ? ['the transcript'] : []),
+  ];
+  const last = parts.pop();
+  if (last === undefined) return null;
+  const what = parts.length > 0 ? `${parts.join(', ')} and ${last}` : last;
   return `Copied for AI: ${what}. Paste it into your AI.`;
 }
 

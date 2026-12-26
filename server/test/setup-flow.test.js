@@ -89,10 +89,10 @@ test('update: makes no storage, database or secret, and keeps the recorded names
 });
 
 test('update: wrangler.local.toml is written again from the new wrangler.toml (new settings reach the server)', async () => {
-  const old = localFile().replace('APP_VERSION = "0.3.1"', 'APP_VERSION = "0.0.9"');
+  const old = localFile().replace('APP_VERSION = "0.4.0"', 'APP_VERSION = "0.0.9"');
   const a = fakeAccount({ local: old });
   await runUpdate(a.deps, parseArgs(['--deploy-only']));
-  assert.match(a.state.local ?? '', /APP_VERSION = "0\.3\.1"/);
+  assert.match(a.state.local ?? '', /APP_VERSION = "0\.4\.0"/);
   assert.match(a.state.local ?? '', new RegExp(`database_id = "${DB_ID}"`));
 });
 

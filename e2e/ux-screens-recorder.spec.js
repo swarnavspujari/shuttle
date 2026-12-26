@@ -37,7 +37,7 @@ for (const scheme of /** @type {const} */ (['light', 'dark'])) {
       await saveSettings({ source: 'screen', cameraOn: true, micOn: false, countdown: true, screenBubble: { corner: 'bottom-left', size: 'M' } });
     });
     const opened = context.waitForEvent('page', { predicate: (p) => p.url().includes('src/recorder/recorder.html') });
-    const options = { kind: 'video', source: 'screen', camera: true, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: true };
+    const options = { kind: 'video', source: 'screen', camera: true, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: true, keepHere: false };
     await ask(popup, 'sw', 'sw/open-recorder', { options });
     const win = await opened;
     await win.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });

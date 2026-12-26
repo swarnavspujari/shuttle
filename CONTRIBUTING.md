@@ -91,8 +91,9 @@ A path that ends in `/` below is a folder, and any other path is one file.
 - **Local data.** IndexedDB (`indexedDB`, `IDBFactory`) and the origin private file system
   (`getDirectory(`, `createSyncAccessHandle`, `createWritable`) only in `src/store/`. No
   `localStorage`, `sessionStorage` or Cache Storage anywhere. No file pickers
-  (`showDirectoryPicker`, `showSaveFilePicker`, `showOpenFilePicker`): saving uses
-  `chrome.downloads`. No `setAccessLevel` and no `chrome.storage.sync`: the session storage stays
+  (`showSaveFilePicker`, `showOpenFilePicker`): saving uses `chrome.downloads`. The one exception is
+  `showDirectoryPicker` in `src/ui/folder-access.js`: the folder the owner picks for copies, which
+  `chrome.downloads` cannot reach. Writes to it go through `src/store/folder-writer.js`. No `setAccessLevel` and no `chrome.storage.sync`: the session storage stays
   readable by extension pages only, and nothing is synced to an account.
 - **Permissions.** `chrome.permissions.request` only in `src/popup/`, `src/options/`, `src/setup/`
   and `src/review/check-panel.js`. `chrome.permissions.remove` only in `src/options/` and
@@ -138,7 +139,8 @@ Nothing in the policy command checks these. A reviewer looks for each one in eve
 3. **The clipboard is write-only.** Shuttle never reads it. A write starts in a trusted gesture.
 4. **Trusted events only.** A page script that reacts to input checks `event.isTrusted`.
 5. **One destination.** Data leaves the browser only through `src/net/`, to the server that the user
-   set. A change that adds another destination, an analytics call or a remote resource is
+   set. A copy in a folder is written only when the owner picked that folder, and only to files
+   that Shuttle made there (contracts 8.5). A change that adds another destination, an analytics call or a remote resource is
    rejected.
 6. **No new external surface.** No `onMessageExternal`, no `onConnectExternal`, no `world: 'MAIN'`,
    no synthetic event.

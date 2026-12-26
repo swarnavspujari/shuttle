@@ -493,6 +493,28 @@ body {
   gap: var(--space-3);
 }
 
+.rv-details,
+.rv-report {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.rv-kind-label {
+  margin: 0;
+}
+
+.rv-done-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+}
+
+.rv-done-auto {
+  margin-left: calc(-1 * var(--space-2));
+}
+
 .rv-pattern-head {
   margin: 0;
 }
@@ -914,7 +936,14 @@ body {
   resize: vertical;
 }
 
-.rv-note-count {
+.rv-note-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rv-note-count,
+.rv-report-count {
   margin: 0;
   text-align: end;
 }

@@ -3,8 +3,8 @@
  * Step capture loader (docs/contracts.md 1.1, 5.2 and 5.4). A classic content script with no
  * imports or exports: the service worker injects it into every frame of the recorded tab with
  * chrome.scripting, and it loads `steps-core.js` (web-accessible) on the first
- * `page/steps-start`. It handles `page/steps-start`, `page/steps-stop` and (top frame only)
- * `page/steps-rects` from the service worker only, and sends `sw/step-event`.
+ * `page/steps-start`. It handles `page/steps-start`, `page/steps-paused`, `page/steps-flush`,
+ * `page/steps-stop` and (top frame only) `page/steps-rects` from the service worker only, and sends `sw/step-event`.
  */
 
 (() => {
@@ -17,6 +17,8 @@
 
   /** @type {Promise<typeof import('./steps-core.js')>|null} */
   let core = null;
+  /** The core once capture started. @type {typeof import('./steps-core.js')|null} */
+  let started = null;
   const loadCore = () => {
     core ??= import(chrome.runtime.getURL('src/page/steps-core.js'));
     return core;
@@ -49,6 +51,9 @@
     words.length <= 50 &&
     words.every((w) => typeof w === 'string' && w.length >= 1 && w.length <= 40);
 
+  /** @param {unknown} t @returns {t is number} */
+  const isTime = (t) => typeof t === 'number' && Number.isFinite(t) && t >= 0;
+
   /** @type {string|null} */
   let sessionId = null;
 
@@ -76,7 +81,7 @@
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || typeof msg !== 'object' || msg.target !== 'page') return false;
-    if (msg.type !== 'page/steps-start' && msg.type !== 'page/steps-stop' && msg.type !== 'page/steps-rects') return false;
+    if (!['page/steps-start', 'page/steps-paused', 'page/steps-flush', 'page/steps-stop', 'page/steps-rects'].includes(msg.type)) return false;
     if (!fromServiceWorker(sender)) {
       sendResponse({ ok: false, error: { code: 'E_FORBIDDEN_SENDER', message: 'Not allowed.' } });
       return false;
@@ -95,6 +100,23 @@
       );
       return true;
     }
+    if (msg.type === 'page/steps-paused') {
+      if (msg.sessionId !== sessionId || !exactKeys(msg, ['sessionId', 'from', 'to']) || !isTime(msg.from) || !isTime(msg.to)) return false;
+      // After a start that is still loading the core.
+      loadCore().then((c) => c.endPause({ from: msg.from, to: msg.to })).then(
+        () => sendResponse({ ok: true }),
+        () => sendResponse({ ok: false, error: { code: 'E_INTERNAL', message: 'Not loaded.' } }),
+      );
+      return true;
+    }
+    if (msg.type === 'page/steps-flush') {
+      // Sent to every frame: only the one with unsent typing answers, once its step was handled.
+      if (msg.sessionId !== sessionId || !exactKeys(msg, ['sessionId', 'stoppedAt']) || !isTime(msg.stoppedAt)) return false;
+      const sent = started?.flushTyping(msg.stoppedAt);
+      if (!sent) return false;
+      void sent.then(() => sendResponse({ ok: true }));
+      return true;
+    }
     if (msg.type === 'page/steps-stop') {
       if (!exactKeys(msg, ['sessionId'])) {
         sendResponse(bad('This message is not valid.'));
@@ -108,7 +130,9 @@
       return false;
     }
     const valid =
-      exactKeys(msg, ['sessionId', 'hideEmails', 'words']) &&
+      exactKeys(msg, ['sessionId', 'hideEmails', 'words', 'pauses']) &&
+      Array.isArray(msg.pauses) &&
+      msg.pauses.every((/** @type {any} */ p) => isTime(p?.from) && isTime(p?.to)) &&
       typeof msg.hideEmails === 'boolean' &&
       isWords(msg.words);
     if (!valid) {
@@ -118,10 +142,12 @@
     sessionId = msg.sessionId;
     loadCore().then(
       (c) => {
+        started = c;
         c.startCapture({
           sessionId: msg.sessionId,
           hideEmails: msg.hideEmails,
           words: msg.words,
+          pauses: msg.pauses,
           send,
           isOwnUi: (node) => host()?.isOwnUi(node) === true,
           beforeShot: async () => {

@@ -1,6 +1,6 @@
 # Privacy
 
-> **Status:** matches the manifest and the data flows of version 0.3.1 (`docs/contracts.md`). Keep
+> **Status:** matches the manifest and the data flows of version 0.4.0 (`docs/contracts.md`). Keep
 > it in step with them: a change to a permission, a network call or a stored item changes this page
 > in the same commit.
 
@@ -8,7 +8,8 @@
 
 Shuttle records a browser tab, your screen or a window, or your camera, only when you press
 record. The recording stays on your computer and is sent to the server that you run yourself (in
-your own Cloudflare account), and to nowhere else. The author of Shuttle runs no server and
+your own Cloudflare account), and to nowhere else. If you pick a folder for copies, they are
+written there too. The author of Shuttle runs no server and
 receives no data. Shuttle has no analytics, no tracking, no ads and no account. Shuttle does not
 work in private (Incognito) windows.
 
@@ -37,6 +38,30 @@ work in private (Incognito) windows.
 
 You can delete any recording in Shuttle. Deleting removes the local files and records, and removes
 the copy on your server too. If the server cannot be reached, the delete waits and is tried again.
+
+**Copies in a folder you choose.** This is off unless you turn it on (**Also save a copy to a
+folder**, in settings). Shuttle then writes each new recording to the folder you picked: the video,
+the captions and the Pattern, with the same values hidden as in **Save file**. Shuttle sends these
+copies nowhere, but **anything that syncs that folder, such as Google Drive, uploads them**, and
+that company's rules apply to them. Older recordings are copied only when you click **Save to your
+folder**. When you edit a recording, Shuttle updates its own files. It never changes a file it did
+not write, and it never deletes the copy: also when you delete the recording in Shuttle, the folder
+stays until you delete it yourself. The picture of a step that you delete is replaced by an
+empty one. A sync service can keep older versions of a file.
+
+## Recordings you keep on this computer
+
+With a server connected, the popup asks where the next recording goes. With **Keep on this
+computer** nothing of it goes to your server: no video, steps, title or sound. Your server makes
+transcripts, so a kept recording has none, and its steps have no narration. It stays that way until
+you choose **Send link**.
+
+**Remove from server, keep here** (in the library's menu and in **Link settings**) deletes the copy
+on your server and its link, and leaves the recording on this computer. If the server cannot be
+reached, the link still works until it can be; Shuttle says so and keeps trying.
+
+Recordings on this computer are in the browser's own storage. Removing Shuttle, or clearing its
+data, deletes them. **Save file** makes a copy that does not depend on Shuttle.
 
 ## What goes to your own server
 

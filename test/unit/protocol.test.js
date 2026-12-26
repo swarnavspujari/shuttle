@@ -59,6 +59,7 @@ const recOptions = () => ({
   captureSteps: false,
   quality: 'high',
   countdown: true,
+  keepHere: false,
 });
 
 /** @returns {import('../../src/shared/types.js').RecState} */
@@ -118,6 +119,7 @@ const stepEvent = () => ({
 const PROGRESS = {
   sending: { sentBytes: 10, totalBytes: 100 },
   preparing: false,
+  removal: 'none',
   transcript: { done: 1, total: 3, state: 'running', retryAt: null },
   edit: 'idle',
   server: 'sending',
@@ -174,12 +176,17 @@ const VALID = {
   [MSG.KICK]: { fields: { videoId: null }, from: 'sw' },
   [MSG.HIDE_CHANGED]: { fields: {}, from: 'sw' },
   [MSG.RETRY]: { fields: { videoId: VIDEO, job: 'send-final' }, from: 'sw' },
-  [MSG.DELETE_VIDEO]: { fields: { videoId: VIDEO }, from: 'sw' },
+  [MSG.DELETE_VIDEO]: { fields: { videoId: VIDEO, origin: null }, from: 'sw' },
+  [MSG.FOLDER_COPY]: { fields: { videoId: null }, from: 'sw' },
+  [MSG.FOLDER_SAVE]: { fields: { videoId: VIDEO }, from: 'options' },
+  [MSG.FOLDER_STATE]: { fields: { videoId: VIDEO }, from: 'offscreen' },
   [MSG.SEND]: { fields: { videoId: VIDEO, cancel: false }, from: 'sw' },
+  [MSG.UNSEND]: { fields: { videoId: VIDEO }, from: 'sw' },
+  [MSG.JOB_UNSEND]: { fields: { videoId: VIDEO }, from: 'library' },
   [MSG.JOB_KICK]: { fields: { videoId: null }, from: 'library' },
   [MSG.JOB_HIDE]: { fields: {}, from: 'options' },
   [MSG.JOB_RETRY]: { fields: { videoId: VIDEO, job: 'send-final' }, from: 'review' },
-  [MSG.JOB_DELETE]: { fields: { videoId: VIDEO }, from: 'popup' },
+  [MSG.JOB_DELETE]: { fields: { videoId: VIDEO, origin: null }, from: 'popup' },
   [MSG.JOB_SEND]: { fields: { videoId: VIDEO, cancel: true }, from: 'library' },
   [MSG.RECOVER]: { fields: { closedVideoId: null }, from: 'sw' },
   [MSG.PING]: { fields: {}, from: 'sw' },
@@ -203,8 +210,10 @@ const VALID = {
   },
   [MSG.UI_UPDATE]: { fields: { sessionId: SESSION, cameraHidden: false, collapsed: null }, from: 'sw' },
   [MSG.UI_UNMOUNT]: { fields: { sessionId: SESSION }, from: 'sw' },
-  [MSG.STEPS_START]: { fields: { sessionId: SESSION, hideEmails: true, words: ['secret'] }, from: 'sw' },
+  [MSG.STEPS_START]: { fields: { sessionId: SESSION, hideEmails: true, words: ['secret'], pauses: [{ from: 1, to: 2 }] }, from: 'sw' },
   [MSG.STEPS_STOP]: { fields: { sessionId: SESSION }, from: 'sw' },
+  [MSG.STEPS_PAUSED]: { fields: { sessionId: SESSION, from: 1, to: 2 }, from: 'sw' },
+  [MSG.STEPS_FLUSH]: { fields: { sessionId: SESSION, stoppedAt: 2 }, from: 'sw' },
   [MSG.STEPS_RECTS]: { fields: { sessionId: SESSION, settled: true }, from: 'sw' },
   [MSG.FRAME_HELLO]: { fields: {}, from: 'frame' },
   [MSG.FRAME_LAYOUT]: { fields: { sessionId: SESSION, op: 'move', x: -12, y: 3 }, from: 'frame' },
@@ -319,8 +328,14 @@ test('field rules: sessionId, videoId, streamId, screenshot, words', () => {
   assert.ok(!ok(MSG.REC_START, { ...start, streamId: '' }, 'popup'));
   assert.ok(!ok(MSG.COUNTDOWN_DONE, { sessionId: SESSION.toUpperCase() }, 'frame'), 'lowercase only');
   assert.ok(!ok(MSG.COUNTDOWN_DONE, { sessionId: '3f1c9d2e-7a4b-1c8e-9b1a-5d6e7f809a1b' }, 'frame'), 'v4 only');
-  assert.ok(!ok(MSG.JOB_DELETE, { videoId: 'v_short' }, 'popup'));
-  assert.ok(!ok(MSG.JOB_DELETE, { videoId: `${VIDEO}\n` }, 'popup'));
+  assert.ok(!ok(MSG.JOB_DELETE, { videoId: 'v_short', origin: null }, 'popup'));
+  assert.ok(!ok(MSG.JOB_DELETE, { videoId: `${VIDEO}\n`, origin: null }, 'popup'));
+  // The server a recording that is only there is deleted from: an exact origin.
+  assert.ok(ok(MSG.JOB_DELETE, { videoId: VIDEO, origin: 'https://shuttle.example.workers.dev' }, 'library'));
+  assert.ok(ok(MSG.JOB_DELETE, { videoId: VIDEO, origin: 'http://127.0.0.1:8787' }, 'library'));
+  for (const origin of ['', 'null', 'https://a.example/', 'https://a.example/x', 'https://u@a.example', 'file:///x', 'javascript:1', 5]) {
+    assert.ok(!ok(MSG.JOB_DELETE, { videoId: VIDEO, origin }, 'library'), String(origin));
+  }
   assert.ok(!ok(MSG.JOB_KICK, { videoId: 'nope' }, 'library'));
   const add = VALID[MSG.STEP_ADD]?.fields ?? {};
   const none = { screenshot: null, shotRects: null, shotViewport: null, shotAt: null };
@@ -334,7 +349,7 @@ test('field rules: sessionId, videoId, streamId, screenshot, words', () => {
   assert.ok(!ok(MSG.STEP_ADD, { ...add, shotViewport: { width: 0, height: 720, devicePixelRatio: 1 } }, 'sw'), 'viewport must be real');
   assert.ok(!ok(MSG.STEP_ADD, { ...add, screenshot: 'data:image/jpeg;base64,AAAA' }, 'sw'), 'png only');
   assert.ok(!ok(MSG.STEP_ADD, { ...add, screenshot: `data:image/png;base64,${'A'.repeat(40 * 1024 * 1024)}` }, 'sw'), '40 MB cap');
-  const steps = { sessionId: SESSION, hideEmails: false };
+  const steps = { sessionId: SESSION, hideEmails: false, pauses: [] };
   assert.ok(ok(MSG.STEPS_START, { ...steps, words: Array.from({ length: 50 }, () => 'w') }, 'sw'));
   assert.ok(!ok(MSG.STEPS_START, { ...steps, words: Array.from({ length: 51 }, () => 'w') }, 'sw'));
   assert.ok(!ok(MSG.STEPS_START, { ...steps, words: [''] }, 'sw'));
@@ -405,7 +420,7 @@ test('ERR has every extension code of section 6.2, each equal to its key', () =>
     'E_NO_CAMERA', 'E_RESTRICTED_PAGE', 'E_PICKER_CANCELLED', 'E_CAPTURE_FAILED', 'E_ALREADY_RECORDING',
     'E_NOT_RECORDING', 'E_TAB_CLOSED', 'E_SOURCE_ENDED', 'E_TOO_LONG', 'E_DISK_LOW',
     'E_PERMISSION_REFUSED', 'E_NOT_FOUND', 'E_PREPARE_FAILED', 'E_SERVER_UNREACHABLE', 'E_SERVER_AUTH',
-    'E_SERVER_FULL', 'E_SERVER_VERSION', 'E_EXTENSION_OLD', 'E_SERVER_NOT_SHUTTLE', 'E_SERVER_RATE_LIMITED',
+    'E_SERVER_FULL', 'E_SERVER_VERSION', 'E_EXTENSION_OLD', 'E_SERVER_NOT_SHUTTLE', 'E_SERVER_OTHER', 'E_SERVER_RATE_LIMITED',
     'E_SERVER_REJECTED', 'E_SERVER_CONFLICT', 'E_AI_LIMIT', 'E_AI_FAILED',
   ];
   assert.deepEqual(Object.keys(ERR).sort(), [...codes].sort());

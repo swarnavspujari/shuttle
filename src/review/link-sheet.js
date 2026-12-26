@@ -14,6 +14,7 @@ import { ERR, MSG, TARGET } from '../shared/protocol.js';
 import { send } from '../shared/messaging.js';
 import { db, net, passwords, time, ui } from './deps.js';
 import { presetFor } from './pure.js';
+import { REMOVE_LABEL } from './remove-remote.js';
 import { button, emptyState, notice, switchRow, withTooltip } from './widgets.js';
 
 /** @typedef {import('../shared/types.js').VideoRecord} VideoRecord */
@@ -77,9 +78,10 @@ export async function storeRemote(videoId, info) {
 
 /**
  * Opens the sheet.
- * @param {{ video: VideoRecord|null, info?: VideoInfo|null, returnFocus: HTMLElement,
- *   onChange?: () => void, onSetup: () => void }} o `video` is null for a video that is only on
- *   the server (then `info` describes it).
+ * @param {{ video: VideoRecord|null, info?: VideoInfo|null, origin?: string, returnFocus: HTMLElement,
+ *   onChange?: (info: VideoInfo) => void, onSetup: () => void, onRemove?: () => void }} o `onRemove`: "Remove from
+ *   server, keep here" was chosen (the sheet closes first). `video` is null for a video that is only on
+ *   the server (then `info` describes it, and `origin` is the server it came from).
  */
 export async function openLinkSheet(o) {
   const api = await net.getApi();
@@ -99,6 +101,12 @@ export async function openLinkSheet(o) {
     return;
   }
 
+  const linkOrigin = o.video ? o.video.remote?.origin : o.origin;
+  if (linkOrigin && linkOrigin !== api.origin) {
+    content.append(h('p', { class: 'n-muted' }, `This link is on ${new URL(linkOrigin).host}. Connect that server to change it.`));
+    return;
+  }
+
   /** A link is shown, copied or opened only when it is on the configured server's origin. */
   const safeLink = (/** @type {string|null|undefined} */ link) => serverLinkOrNull(link, api.origin);
   const videoId = o.video?.id ?? o.info?.id ?? '';
@@ -111,11 +119,13 @@ export async function openLinkSheet(o) {
   /** The password made while this sheet is open (never stored). */
   let password = /** @type {string|null} */ (null);
   let offline = false;
+  // Changes wait on this computer only for a recording that is on it.
+  const offlineText = `Can't reach your server. ${o.video ? "Your settings will be saved when it's back." : "Try again when it's back."}`;
 
   if (!state) {
     content.append(
       h('div', { class: 'rv-link-row' },
-        h('p', { class: 'n-muted' }, 'Your link appears when your server can be reached.')),
+        h('p', { class: 'n-muted' }, o.video?.keepHere ? 'This recording is kept on this computer, so it has no link. Send link makes one.' : 'Your link appears when your server can be reached.')),
     );
     return;
   }
@@ -182,6 +192,8 @@ export async function openLinkSheet(o) {
     h('hr', { class: 'rv-rule' }),
     views,
     h('div', { class: 'rv-sheet-actions' }, offBtn, newBtn),
+    // Not one of `controls()`: it works while the server cannot be reached (the removal waits).
+    ...(o.onRemove && o.video?.remote ? [h('div', { class: 'rv-sheet-actions' }, button({ label: REMOVE_LABEL, icon: 'cloud-off', onClick: () => { sheet.close(); o.onRemove?.(); } }))] : []),
   );
 
   const controls = () => [copyLinkBtn, pwSwitch.input, pwCopy, pwNew, ...segButtons, dlSwitch.input, offBtn, newBtn];
@@ -220,7 +232,7 @@ export async function openLinkSheet(o) {
       /** @type {HTMLButtonElement|HTMLInputElement} */ (c).disabled = offline;
     }
     noticeBox.replaceChildren(
-      ...(offline ? [notice({ tone: 'warn', text: "Can't reach your server. Your settings will be saved when it's back." })] : []),
+      ...(offline ? [notice({ tone: 'warn', text: offlineText })] : []),
     );
   };
 
@@ -228,7 +240,7 @@ export async function openLinkSheet(o) {
   const applyInfo = async (info) => {
     state = { ...state, link: info.link, slug: info.slug, hasPassword: info.hasPassword, expiresAt: info.expiresAt, allowDownload: info.allowDownload, revoked: info.revoked, viewCount: info.viewCount };
     if (o.video) await storeRemote(videoId, info);
-    o.onChange?.();
+    o.onChange?.(info);
     render();
   };
 
@@ -241,7 +253,7 @@ export async function openLinkSheet(o) {
         void send(TARGET.SW, MSG.JOB_KICK, { videoId }).catch(() => undefined);
       }
       render();
-      announce("Can't reach your server. Your settings will be saved when it's back.", { assertive: true });
+      announce(offlineText, { assertive: true });
     } else {
       announce('Something went wrong. Try again.', { assertive: true });
       ui.showToast('Something went wrong. Try again.');

@@ -170,7 +170,8 @@ export async function listVideos() {
 }
 
 /**
- * Deletes a video and every row that belongs to it (steps, segments, parts, jobs, pending).
+ * Deletes a video and every row that belongs to it (steps, segments, parts, jobs, pending). An
+ * unfinished `delete-remote` stays: the server copy still has to go.
  * @param {string} id
  * @returns {Promise<void>}
  */
@@ -180,11 +181,49 @@ export async function deleteVideoRecords(id) {
     await req(tx.objectStore('videos').delete(id));
     for (const name of ['steps', 'segments', 'jobs', 'pending']) {
       const keys = await req(tx.objectStore(name).index('videoId').getAllKeys(IDBKeyRange.only(id)));
-      for (const key of keys) await req(tx.objectStore(name).delete(key));
+      for (const key of keys) {
+        if (name === 'jobs') {
+          /** @type {Job|undefined} */
+          const job = await req(tx.objectStore(name).get(key));
+          if (job?.type === 'delete-remote' && job.state !== 'done') continue;
+        }
+        await req(tx.objectStore(name).delete(key));
+      }
     }
     const parts = tx.objectStore('parts');
     const range = IDBKeyRange.bound([id], [id, []]);
     await req(parts.delete(range));
+  });
+}
+
+/**
+ * "Remove from server, keep here", in one transaction, so a crash can never leave a video that
+ * looks removed while its server copy stays: forgets the link, marks the video `keepHere`, drops
+ * every job and saved change meant for the server, and queues `delete-remote`.
+ * @param {string} id
+ * @param {(job: Job) => boolean} dropsJob
+ * @param {number} now
+ * @param {string} [origin] The server, when the video has no link yet (a cancelled send).
+ * @returns {Promise<void>}
+ */
+export async function forgetRemote(id, dropsJob, now, origin) {
+  await inTx(['videos', 'jobs', 'pending', 'parts'], 'readwrite', async (tx) => {
+    const videos = tx.objectStore('videos');
+    /** @type {VideoRecord|undefined} */
+    const rec = await req(videos.get(id));
+    if (!rec) return;
+    // The notices are about the link that goes: a new link says them again.
+    const { cutNoticeShown: _cut, removedNoticeShown: _removed, ...kept } = rec;
+    await req(videos.put({ ...kept, remote: null, keepHere: true, withServer: false, sentPatternVersion: 0 }));
+    const jobs = tx.objectStore('jobs');
+    /** @type {Job[]} */
+    const rows = await req(jobs.index('videoId').getAll(IDBKeyRange.only(id)));
+    for (const job of rows) if (dropsJob(job)) await req(jobs.delete(job.id));
+    const from = rec.remote?.origin || origin;
+    await req(jobs.put({ id: from ? `${id}:delete-remote:${from}` : `${id}:delete-remote`, videoId: id, type: 'delete-remote', state: 'pending', attempts: 0, runAfter: now, version: now, error: null, ...(from ? { origin: from } : {}) }));
+    const pending = tx.objectStore('pending');
+    for (const key of await req(pending.index('videoId').getAllKeys(IDBKeyRange.only(id)))) await req(pending.delete(key));
+    await req(tx.objectStore('parts').delete(IDBKeyRange.bound([id], [id, []])));
   });
 }
 
@@ -335,6 +374,7 @@ export async function queueJob(job) {
     } else {
       next = job;
     }
+    if (job.origin) next.origin = job.origin;
     await req(store.put(next));
     return next;
   });

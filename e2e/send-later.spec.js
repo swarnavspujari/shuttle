@@ -198,7 +198,7 @@ test('Cancel while the server cannot be reached, then Send link from the library
     await library.goto(`chrome-extension://${extensionId}/src/library/library.html`);
     await library.waitForSelector('html[data-ready]');
     const cardEl = library.locator(`[data-id="${videoId}"]`);
-    await expect(cardEl).toContainText('Not sent');
+    await expect(cardEl).toContainText('Kept on this computer', { timeout: 60_000 });
     await cardEl.getByRole('button', { name: /^More actions for/ }).click();
     await library.getByRole('menuitem', { name: 'Send link' }).click();
     await expect(library.getByRole('status').filter({ hasText: 'Link copied. Paste it anywhere.' })).toBeVisible({ timeout: 60_000 }).catch(async (e) => {

@@ -119,7 +119,11 @@ test('accessibility tree of the ready state', async ({ context, extensionId }) =
       - switch "Capture steps"
       - button "Record this tab"
       - button "Capture steps only"
-    - contentinfo: Links go to shuttle.acme.workers.dev
+    - contentinfo:
+      - radiogroup "Where it goes":
+        - radio "Send to my server" [checked]
+        - radio "Keep on this computer"
+      - paragraph: Links go to shuttle.acme.workers.dev
   `);
 });
 

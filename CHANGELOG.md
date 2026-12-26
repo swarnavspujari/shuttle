@@ -6,6 +6,58 @@ All notable changes to Shuttle are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+You choose where a recording goes: your server, only this computer, or also a folder of yours. A recording
+can be a bug report. Text you type while paused is no longer kept.
+
+### Added
+
+- **Keep a recording on this computer.** With a server connected, the popup asks **Send to my server** (as
+  before, and still the default) or **Keep on this computer**. Nothing of a kept recording is sent, so it has no
+  link, no transcript and no narrated steps. **Send link** can send it later.
+- **Remove from server, keep here**, in the library's menu and in **Link settings**: deletes the server copy and
+  its link, and keeps the recording, edits, notes and steps on this computer. When the server cannot be reached,
+  Shuttle says that the link still works and keeps trying. It refuses when files are missing on this computer.
+- **Also save a copy to a folder** (Settings, off by default): each new recording is also written to a folder you
+  pick, for example one that Google Drive syncs: the video, captions and the Pattern. Later changes update those
+  files. Shuttle never changes a file it did not write and never deletes the copies. **Save file** has **Save to
+  your folder** too.
+- **Bug reports.** On the review page, choose **Bug report** and fill in **What I expected** and **What happened
+  instead**. The share page, the printout and the Pattern text show them first, and the AI text says that this is a
+  bug to reproduce and fix. Works for a video without steps too.
+- **Edit "Done when"** next to the goal. It follows the steps until you change it; **Use automatic text** goes back.
+- New icons for video, print, keep, removed video, check steps, export, note and section.
+
+### Fixed
+
+- Text you were still typing when you stopped with the keyboard shortcut or from the popup is now a step.
+- **Text typed while a recording was paused** was stored as a step when you left the field after resuming. It is
+  now hidden, and its field is blurred in pictures. If you paused to type something private, look through those guides.
+  (In a rich text editor, such as a document or mail body, no text is stored, but a later picture shows what is on the page.)
+- Transcripts no longer garble a word every 30 seconds: the sound is now cut in a pause, not in the middle of a word.
+- Private words, codes and emails that a line break splits are now hidden in notes too.
+- A note or goal typed just before the page closed could reach the link only much later.
+- Deleting a recording while its server copy still waited to be deleted no longer leaves that copy behind.
+- What waits for the server goes on right after you connect it again.
+- With another server connected, nothing of a recording whose link is on the first one is sent to it.
+- **Delete** in the library now really deletes a recording that is only on your server. Before, the card went away but
+  the video and its link stayed. The card says "Deleting from your server…" until it is done. For such a recording,
+  **Rename** says when your server did not take the new name, and **Copy link** copies the new link after you made one.
+- One click on **Finish**, **Stop**, **Start over** or **Delete** right after typing is enough. It could be ignored.
+- A page's title no longer brings an email or a word you hide onto the link as the recording's automatic title. A
+  title you type is not changed. (Links made with an older version keep theirs until you rename the recording or
+  change what is hidden in Settings.)
+- **Save file** works again after you undo a trim (it stayed on "Preparing your video…").
+
+### Upgrading
+
+- Extension: install the new zip as before; your recordings, links and settings are kept. Nothing changes for your
+  recordings until you choose otherwise.
+- Server: run `npm run update` in `server/`. There is no database change. With an older server everything works, but its
+  share page does not show the bug report texts (the AI text and the Pattern text do).
+- Copies to a folder: when Chrome asks, choose **Allow on every visit**, or it asks again each time.
+
 ## [0.3.1] - 2026-12-23
 
 Important fixes for steps-only captures and for privacy, found by running Shuttle on a real Cloudflare

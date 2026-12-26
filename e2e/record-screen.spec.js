@@ -9,7 +9,7 @@
 
 import { startFakeServer } from './fake-server.mjs';
 import { expect, test } from './fixtures.js';
-import { ask, inspectMedia, openSender, videoRecord, waitForRec } from './recorder-driver.js';
+import { ask, configureServer, inspectMedia, openSender, videoRecord, waitForRec } from './recorder-driver.js';
 import { delay, pollUntil } from './util.js';
 
 test.use({
@@ -61,7 +61,7 @@ async function startScreen(context, extensionId, settings) {
     await saveSettings(patch);
   }, settings);
   const windowOpened = context.waitForEvent('page', { predicate: (p) => p.url().includes('src/recorder/recorder.html') });
-  const options = { kind: 'video', source: 'screen', camera: true, cameraDeviceId: null, mic: true, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: true };
+  const options = { kind: 'video', source: 'screen', camera: true, cameraDeviceId: null, mic: true, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: true, keepHere: false };
   await ask(popup, 'sw', 'sw/open-recorder', { options });
   const control = await windowOpened;
   const rec = await waitForRec(popup, (r) => r?.state === 'recording', 'recording (after the countdown in the window)', 15_000);
@@ -177,7 +177,7 @@ test('the control window: countdown, controls, live layout, Hide camera and Stop
     await saveSettings({ source: 'screen', cameraOn: true, micOn: false, countdown: true, screenBubble: { corner: 'bottom-left', size: 'M' } });
   });
   const opened = context.waitForEvent('page', { predicate: (p) => p.url().includes('src/recorder/recorder.html') });
-  const options = { kind: 'video', source: 'screen', camera: true, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: true };
+  const options = { kind: 'video', source: 'screen', camera: true, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: true, keepHere: false };
   await ask(popup, 'sw', 'sw/open-recorder', { options });
   const win = await opened;
   const rec = /** @type {Record<string, any>} */ (await waitForRec(popup, (r) => r?.state === 'recording', 'recording', 15_000));
@@ -208,7 +208,7 @@ test('camera only: the window shows the preview, counts down over it, and Esc ca
     await saveSettings({ source: 'camera', cameraOn: true, micOn: false, countdown: true });
   });
   const opened = context.waitForEvent('page', { predicate: (p) => p.url().includes('src/recorder/recorder.html?source=camera') });
-  const options = { kind: 'video', source: 'camera', camera: true, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: true };
+  const options = { kind: 'video', source: 'camera', camera: true, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: true, keepHere: false };
   await ask(popup, 'sw', 'sw/open-recorder', { options });
   const win = await opened;
   await expect(win).toHaveTitle('Shuttle – Camera');
@@ -219,4 +219,22 @@ test('camera only: the window shows the preview, counts down over it, and Esc ca
   await win.keyboard.press('Escape');
   await waitForRec(popup, (r) => r === null, 'idle');
   expect(await videoRecord(popup, counting.videoId)).toBeNull();
+});
+
+test('screen recording with "Keep on this computer": closing the control window keeps it, and the server gets no request', async ({ context, extensionId }) => {
+  const setup = await openSender(context, extensionId, 'popup');
+  await configureServer(setup, server);
+  await setup.close();
+  const { popup, control, rec } = await startScreen(context, extensionId, {
+    source: 'screen', cameraOn: false, micOn: false, countdown: true, quality: 'standard', keepHere: true,
+  });
+  await delay(2500);
+  await control.close();
+  await waitForRec(popup, (r) => r === null, 'idle');
+  const review = await pollUntil(() => context.pages().find((p) => p.url().includes(`review.html?id=${rec.videoId}`)), { message: 'review tab' });
+  await expect(review.locator('.rv-status')).toHaveText('Kept on this computer');
+  await pollUntil(async () => (await videoRecord(popup, rec.videoId))?.finalEditsVersion === 0, { timeoutMs: 20_000, message: 'tidy pass' });
+  await delay(2000);
+  // The fake server also serves the page that is recorded.
+  expect(server.requests.filter((r) => r.path.startsWith('/api')).map((r) => `${r.method} ${r.path}`)).toEqual([]);
 });

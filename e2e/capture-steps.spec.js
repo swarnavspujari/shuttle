@@ -50,7 +50,7 @@ async function start(popup, tabId, options) {
 /** @param {Record<string, unknown>} [o] */
 const stepsOnly = (o = {}) => ({
   kind: 'steps', source: null, camera: false, cameraDeviceId: null, mic: false, micDeviceId: null,
-  tabAudio: false, captureSteps: true, quality: 'standard', countdown: false, ...o,
+  tabAudio: false, captureSteps: true, quality: 'standard', countdown: false, keepHere: false, ...o,
 });
 
 /**

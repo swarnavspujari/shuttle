@@ -1,4 +1,4 @@
-/* The popup (docs/product/screens.md section 1). 360 px wide, as tall as its content up to 560 px.
+/* The popup (docs/product/screens.md section 1). 360 px wide, as tall as its content up to 600 px (Chrome's limit).
  * Tokens and design-system classes only. */
 
 html {
@@ -7,14 +7,14 @@ html {
 
 .pop-page {
   width: var(--popup-width);
-  max-height: 560px;
+  max-height: 600px;
   overflow: hidden;
 }
 
 .pop {
   display: flex;
   flex-direction: column;
-  max-height: 560px;
+  max-height: 600px;
   background: var(--bg);
 }
 
@@ -97,6 +97,7 @@ html {
 
 /* Kind picker (Video, Steps only), in the bar */
 .pop-kind > button {
+  gap: 4px;
   padding: 0 10px;
   font-size: 13px;
   white-space: nowrap;
@@ -132,6 +133,21 @@ html {
 .pop-kind > button[aria-disabled='true'] {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* Where it goes: the server or this computer */
+.pop-dest > button {
+  padding: 0 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.pop-foot[data-dest] {
+  display: grid;
+}
+
+.pop-foot[data-dest] > * {
+  min-width: 0;
 }
 
 /* Preview ----------------------------------------------------------------------------------- */

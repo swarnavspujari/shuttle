@@ -22,6 +22,7 @@ import { MSG, TARGET, routeCheck, toErrorResponse } from '../shared/protocol.js'
 import { send } from '../shared/messaging.js';
 import { loadSettings, toRecExtras } from '../shared/settings.js';
 import * as db from '../store/db.js';
+import { jobId } from './jobs.js';
 import * as session from './session.js';
 import { addStep } from './step-store.js';
 
@@ -80,10 +81,11 @@ const jobSink = {
    * @param {string} videoId
    * @param {import('../shared/types.js').JobType} type
    * @param {number} [n]
+   * @param {{ first?: boolean, origin?: string }} [o]
    */
-  async queue(videoId, type, n) {
-    const id = type === 'transcribe' ? `${videoId}:transcribe:${n}` : `${videoId}:${type}`;
-    const job = await db.queueJob({ id, videoId, type, state: 'pending', attempts: 0, runAfter: Date.now(), version: 0, error: null });
+  async queue(videoId, type, n, { first, origin } = {}) {
+    const id = jobId(videoId, type, n, origin);
+    const job = await db.queueJob({ id, videoId, type, state: 'pending', attempts: 0, runAfter: Date.now(), version: 0, error: null, ...(first ? { first } : {}), ...(origin ? { origin } : {}) });
     await send(TARGET.SW, MSG.JOB_KICK, { videoId }).catch(() => undefined);
     return job;
   },

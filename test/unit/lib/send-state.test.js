@@ -126,3 +126,9 @@ test('linkReady: a final file that was sent makes the link work, also when the l
   assert.equal(linkReady({ kind: 'video', remote: { sentEditsVersion: 0 } }, jobs), true);
   assert.equal(linkReady({ kind: 'video', remote: { sentEditsVersion: -1 } }, jobs), false);
 });
+
+test('a removal that waits on another server does not touch the state of a working link', () => {
+  const jobs = [job('publish', 'done'), job('delete-remote', 'waiting', 'E_SERVER_OTHER')];
+  assert.equal(sendState({ ...base, hasRemote: true, jobs }).state, 'sent');
+  assert.equal(sendState({ ...base, hasRemote: false, jobs }).state, 'send');
+});

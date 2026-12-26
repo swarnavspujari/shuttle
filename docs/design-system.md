@@ -76,7 +76,7 @@ Shuttle (`shuttle.css`): Record button, recording bar, countdown, camera bubble,
 Set (classes in `base.css` for shared icons, product CSS for the rest):
 - Shared (32): copy, check, close, chevron-down, chevron-right, arrow-up, arrow-down, arrow-left, arrow-right, settings, download, folder, link, lock, unlock, eye, eye-off, trash, info, warning, error, external, keyboard, search, more, grip, plus, undo, redo, clock, edit, agent.
 - Thimble (11): page, pointer-pick, part, kit, image, table, list, code, network, bug, shield.
-- Shuttle (32): record, stop, pause, play, replay, restart, camera, camera-off, mic, mic-off, screen, tab, window, trim (scissors), blur, transcript, steps, pattern, ai, library, send, timer, speed, captions, fullscreen, volume, volume-off, server, cloud-off, key, calendar-expiry, cursor-click. Marks: logo, logo-16, logo-32, glyph; Shuttle also logo-mono.
+- Shuttle (40): record, stop, pause, play, replay, restart, camera, camera-off, mic, mic-off, screen, tab, window, trim (scissors), blur, transcript, steps, pattern, ai, library, send, timer, speed, captions, fullscreen, volume, volume-off, server, cloud-off, key, calendar-expiry, cursor-click, video, video-off, pin, print, check-steps, file-code, note, flag. Marks: logo, logo-16, logo-32, glyph; Shuttle also logo-mono.
 
 ## Motion
 

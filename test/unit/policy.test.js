@@ -267,9 +267,15 @@ test('18.8 localStorage, sessionStorage and Cache Storage are forbidden everywhe
   assert.deepEqual(messages('await chrome.storage.session.get("rec");', 'src/shared/state.js'), []);
 });
 
-test('18.9 file pickers are forbidden everywhere', () => {
-  for (const code of ['showDirectoryPicker()', 'showSaveFilePicker()', 'showOpenFilePicker()']) {
-    assertOnlyIn(code, { ok: [], bad: ['src/options/a.js', 'src/ui/a.js', 'src/review/a.js'] });
+test('18.9 file pickers are forbidden, except the folder picker in one file', () => {
+  for (const code of ['showSaveFilePicker()', 'showOpenFilePicker()']) {
+    assertOnlyIn(code, { ok: [], bad: ['src/options/a.js', 'src/ui/a.js', 'src/ui/folder-access.js', 'src/review/a.js'] });
+  }
+  for (const code of ['window.showDirectoryPicker()', "window['showDirectoryPicker']"]) {
+    assertOnlyIn(code, {
+      ok: ['src/ui/folder-access.js'],
+      bad: ['src/ui/a.js', 'src/options/folder-group.js', 'src/review/a.js', 'src/store/folder-writer.js', 'src/offscreen/a.js'],
+    });
   }
 });
 

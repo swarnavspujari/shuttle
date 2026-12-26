@@ -25,6 +25,8 @@ export async function startTestServer({ port = 0, host = '127.0.0.1', minPartSiz
   let offline = false;
   /** @type {RegExp|null} */
   let broken = null;
+  /** @type {{ path: RegExp, open: Promise<void>, release: () => void }|null} */
+  let held = null;
   let boundPort = port;
   const scheme = 'http';
 
@@ -40,6 +42,7 @@ export async function startTestServer({ port = 0, host = '127.0.0.1', minPartSiz
         req.socket.destroy();
         return;
       }
+      if (held?.path.test(`${req.method} ${req.url}`)) await held.open;
       const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
       /** @type {RequestInit & { duplex?: string }} */
       const init = { method: req.method, headers };
@@ -124,6 +127,20 @@ export async function startTestServer({ port = 0, host = '127.0.0.1', minPartSiz
     /** Drops the connection of every request whose path matches (null: none). @param {RegExp|null} path */
     setBroken(path) {
       broken = path;
+    },
+    /**
+     * Leaves every request whose "METHOD /path" matches without an answer until the returned function is called.
+     * @param {RegExp} path
+     * @returns {() => void}
+     */
+    hold(path) {
+      let release = () => {};
+      const open = /** @type {Promise<void>} */ (new Promise((resolve) => (release = () => resolve(undefined))));
+      held = { path, open, release };
+      return () => {
+        held = null;
+        release();
+      };
     },
     /** @param {boolean} b */
     setAiLimit(b) {

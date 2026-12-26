@@ -1,6 +1,7 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as editsLib from '../../../src/lib/edits.js';
 import {
   addCut, canRedo, canUndo, createHistory, EMPTY_EDITS, editedDuration, hasChanges, hasCuts, keptRanges, mapSpanToEdited,
   normalizeEdits, pushHistory, redo, removeCut, setTrimEnd, setTrimStart, toEdited, toOriginal, undo,
@@ -151,4 +152,17 @@ test('history: immutable, equal pushes ignored, redo cleared by a new edit, capp
   }
   assert.equal(steps, UNDO_LIMIT);
   assert.equal(pushHistory(createHistory(AC1), { ...AC1, cuts: [{ startMs: 70_000, endMs: 75_000 }] }).past.length, 1);
+});
+
+test('finalIsCurrent: the newest edits, or no edits and the tidied file', () => {
+  const none = { trimStartMs: 0, trimEndMs: null, cuts: [] };
+  const trim = { ...none, trimStartMs: 1000 };
+  /** @param {any} edits @param {number} editsVersion @param {number} finalEditsVersion */
+  const is = (edits, editsVersion, finalEditsVersion) => editsLib.finalIsCurrent({ edits, editsVersion, finalEditsVersion });
+  assert.equal(is(none, 0, 0), true);
+  assert.equal(is(none, 0, -1), false);
+  assert.equal(is(trim, 1, 0), false);
+  assert.equal(is(trim, 1, 1), true);
+  assert.equal(is(none, 2, 0), true, 'a trim that was undone');
+  assert.equal(is(none, 2, 1), false, 'undone, but the file is still the trimmed one');
 });

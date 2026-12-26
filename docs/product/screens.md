@@ -72,7 +72,7 @@ design-system agent draws any that are missing.
 `eye.svg` `grip.svg` `close.svg` `chevron-down.svg` `arrow-up.svg` `arrow-down.svg` `more.svg` `warning.svg`
 `info.svg` `error.svg` `external.svg` `ai.svg` (a speech bubble with a cursor; no sparkles)
 `captions.svg` `cloud-off.svg` `key.svg` `shield.svg` `resize.svg` `keyboard.svg`
-`file.svg` `folder.svg` `logo.svg` (Shuttle mark) `logo-mono.svg`.
+`file.svg` `folder.svg` `video.svg` `video-off.svg` `pin.svg` `print.svg` `check-steps.svg` `file-code.svg` `note.svg` `flag.svg` `logo.svg` (Shuttle mark) `logo-mono.svg`.
 
 ### 0.4 Global behaviour
 - Focus ring: the design-system `:focus-visible` ring on every interactive element, never removed.
@@ -86,7 +86,7 @@ design-system agent draws any that are missing.
 
 ---
 
-## 1. Popup (`src/popup/popup.html`, 360 px wide, height fits content, max 560 px)
+## 1. Popup (`src/popup/popup.html`, 360 px wide, height fits content, max 600 px)
 
 ### 1.1 Ready, source "This tab" (default state)
 
@@ -137,6 +137,11 @@ Components and copy:
 - Capture steps `Toggle` (`steps.svg`), label "Capture steps", hint "Also make a Pattern:
   step-by-step guide of every click." The toggle itself asks for nothing; the one-time all-pages ask
   happens at Record (1.8).
+- Where it goes (only with a server set up; also in the "Steps only" view): `Segmented` "Where it goes"
+  with "Send to my server" (default) and "Keep on this computer", remembered (`settings.keepHere`).
+  It is in the footer, so it never scrolls away. Under it, with the first one, "Links go to {host}";
+  with the second one, "No link, transcript or narrated steps (steps only: "narration"): your server
+  makes those. If you remove Shuttle the recording goes too: Save file keeps a copy.", no server notices, and "Narrate" is off.
 - All-pages line (tab mode, camera or Capture steps on, `<all_urls>` not granted, ask already shown):
   caption under the toggles, `info.svg`: "Your camera and controls stay on this site only." with
   `Button link` "Keep them on every page" (calls `chrome.permissions.request` from this click).
@@ -203,7 +208,7 @@ Shown when `navigator.permissions.query({ name: 'microphone' })` is `prompt`.
 - The Record button becomes `secondary` with label "Record without sound" (mic and camera off).
 - The camera and microphone rows are off here, and the notice is tall, so the Capture steps row goes
   first in the card (the one switch that works stays in view without scrolling at the popup's
-  tallest size, 560 px). The same holds for the blocked state below.
+  tallest size, 600 px; also at 560 px). The same holds for the blocked state below.
 - If the state is `denied`: `Notice warn` "The microphone is blocked for Shuttle." action "How to
   fix" → `welcome.html#blocked`. Record button: "Record without sound".
 
@@ -621,7 +626,14 @@ Lines inside cut parts are hidden; times are shown in edited time.
 │ │  [↑ Move up] [↓ Move down] [blur Hide more] [trash Delete]   │ │
 │ └────────────────────────────────────────────────────────────┘ │
 ```
-- Header line: "Pattern: step-by-step guide · {n} steps · starts at {host}".
+- At the top (`src/review/details.js`): `SegmentedControl` "This recording is a" with "Guide" (default) and
+  "Bug report" (radio group, arrows move and choose). Then, for a bug report, two text areas "What I
+  expected" and "What happened instead" (≤ 1000 characters, counter from 900, the private-text warning of
+  a note). Then "Goal". Then, for a guide with steps, "Done when" (≤ 300): the automatic text, following
+  the steps, until the author types; an edited one shows "Use automatic text", and emptying the field does
+  the same. Saved on blur and after a pause; Escape puts the saved text back. A bug report has no "Done
+  when". Back on "Guide" the two texts are hidden but kept, and nothing of them is published.
+- Header line: "Pattern: step-by-step guide · {n} steps · starts at {host}" ("Bug report · {n} steps · …").
 - `Button primary` "Copy for AI" (`ai.svg`): copies the AI text (pattern-format.md section 4) plus the
   transcript when present. Toast "Copied for AI: 6 steps and the transcript. Paste it into your AI."
 - `Button secondary` "Save Pattern" (`folder.svg`): downloads `Shuttle/{title}/pattern.md`,
@@ -656,6 +668,16 @@ Lines inside cut parts are hidden; times are shown in edited time.
 
 Steps-only review (no video): the player column shows the expanded step's screenshot large instead
 of a player; no Timeline; the Transcript tab is absent; tabs become a single heading "Steps".
+
+### 6.5a Kept on this computer
+Status line "Kept on this computer" with "Send link". "Remove from server, keep here" is the last
+action of the Link settings sheet (6.6) and is in the library's menu; it asks first ("Remove
+"{title}" from your server?"), and refuses with "Some files of this recording are missing on this
+computer, so it stays on your server." when the local copy is not complete. Until the server copy is
+gone: "Kept on this computer. Removing from your server…", and after a failed try the notice "Its
+copy on your server isn't deleted yet, because the server can't be reached. Until it is, the link
+still works. Shuttle keeps trying." (other reasons: another server is connected, none is, the owner
+key was refused, `removalText`; also shown with no server connected) with "Try again".
 
 ### 6.6 Send link sheet (`Sheet`, right side, 400 px, opened by "Link settings")
 ```
@@ -724,7 +746,7 @@ of a player; no Timeline; the Transcript tab is absent; tabs become a single hea
 | Stopped for low disk | `Notice warn`: "Recording stopped because this computer is almost out of space. Everything up to then is saved." |
 | Mic produced silence the whole time | `Notice warn`: "We didn't hear any sound from your microphone in this video." |
 | Video id not found | `EmptyState` `error.svg` "This video isn't on this computer." `Button` "Open library" |
-| Server-only video | Player streams from the server link; Timeline hidden; `Notice info` "Trimming needs the original file, which is on another computer." |
+| Server-only video | Player streams from the server link; Timeline hidden; `Notice info` "Trimming needs the original file, which isn't on this computer." |
 
 ### 6.8 Send link (a video with no link yet)
 A video recorded while no server was connected (or whose send was cancelled) has no link. Once a
@@ -776,14 +798,16 @@ server shows the same notice (without "Cancel").
 - Card: `Thumb` poster (16:9, `alt` ""; a video's poster is the picture 1.5 s in, a steps-only card
   shows its first step's picture), duration `Badge` ("2:57") or "Steps" `Badge` for steps-only;
   title (link to review page, the card's main target); meta "{date} · {views} views" | "{date} · Not
-  sent" | "{date} · On your server only" | "{date} · {n} steps"; icons for state: `lock.svg`
+  sent" | "{date} · On your server only" ("Deleting from your server…" after Delete, until the server did it) | "{date} · {n} steps"; icons for state: `lock.svg`
   ("Password"), `clock.svg` ("Stops working {date}"), `cloud-off.svg` (a send that waits or was
   refused; the tooltip is its reason, 6.8). While a video is being sent the meta is "{date} ·
   Sending… {pct}%" ("{date} · Waiting for your server" while it waits).
   Actions: `IconButton` `link.svg` "Copy link" (only when a link exists); `IconButton` `more.svg`
   "More actions for {title}" → `Menu`: "Open", "Send link" (server connected, no link, not being
   sent, or a send that waits: "Try again"), "Cancel sending" (while a send runs or waits), "Rename",
-  "Link settings", "Copy for AI", "Save file", "Delete". After "Send link" the library copies the
+  "Link settings", "Remove from server, keep here" (a video with a link, 6.5a), "Copy for AI", "Save
+  file", "Delete". The meta of a recording kept here ends with "Kept on this computer" ("Removing from
+  your server…" until its server copy is gone). After "Send link" the library copies the
   link when it is ready (toast "Link copied. Paste it anywhere."); "Cancel sending" shows the toast
   "Sending stopped. The video is still on this computer."
   "Copy for AI" copies the same text as the review page's button (steps and transcript
@@ -970,6 +994,10 @@ step sync and Copy for AI, and `/assets/{version}/player.js` the Shuttle player.
 ```
 - `<title>`: "{title}" (escaped). `<meta name="robots" content="noindex, nofollow">`.
 - `h1` title; meta line "{date} · {duration}" plus " · {n} steps" when a Pattern exists.
+- Bug report (0.4, `server/src/viewer/report.js`), a card right under the header, before the summary, on
+  screen and in print: `h2` "Bug report" (warning badge), "What I expected", "What happened instead" (line
+  breaks kept, escaped, an empty one left out). Without steps there is no Steps tab, no step count and no
+  "no steps yet" line, and "Print or save as PDF" is still offered.
 - Summary (0.3.1, `server/src/viewer/summary.js`), under the header on a video and a steps-only page,
   on screen and in print, from the stored Pattern; an empty line is left out, and no Pattern means no
   block. "Goal" (unless it repeats the title), "Done when" (`expectedResult`), "Before you start" (the

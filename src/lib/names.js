@@ -1,4 +1,5 @@
 // @ts-check
+import { redactText } from './redact.js';
 import { cleanLine, truncate } from './text.js';
 
 /**
@@ -42,12 +43,17 @@ export function titleFromPage(title) {
  * A short date is added only when another video already has that title, and the time too when
  * that is taken as well.
  * @param {{ source: 'tab'|'screen'|'camera'|null, kind: 'video'|'steps', pageTitle?: string|null,
- *   host?: string, dateText: string, timeText?: string, existing?: string[] }} o `dateText` is a
- *   short date ("Dec 14"), `timeText` a time ("12:46 AM"), `existing` the other videos' titles.
+ *   host?: string, dateText: string, timeText?: string, existing?: string[],
+ *   redaction?: { hideEmails: boolean, words: string[] } }} o `dateText` is a
+ *   short date ("Dec 14"), `timeText` a time ("12:46 AM"), `existing` the other videos' titles,
+ *   `redaction` the "hide" settings: nobody typed this title, so what they hide in a step's page
+ *   title is hidden here too. A page title that is private as a whole is not used.
  * @returns {string} 1 to 120 characters.
  */
-export function autoTitle({ source, kind, pageTitle, host, dateText, timeText, existing = [] }) {
-  const fromPage = source === 'screen' || source === 'camera' ? '' : titleFromPage(pageTitle);
+export function autoTitle({ source, kind, pageTitle, host, dateText, timeText, existing = [], redaction }) {
+  // Hidden before it is cut: half an address would not be found.
+  const shown = redaction ? redactText(cleanLine(pageTitle ?? '', 1000), redaction) : { text: pageTitle, kind: null };
+  const fromPage = source === 'screen' || source === 'camera' || shown.kind !== null ? '' : titleFromPage(shown.text);
   const h = cleanLine(host ?? '');
   let base = fromPage;
   if (base === '') {
@@ -68,4 +74,20 @@ export function autoTitle({ source, kind, pageTitle, host, dateText, timeText, e
     const t = `${truncate(last, 120 - String(n).length - 1)} ${n}`;
     if (!taken.has(t.toLowerCase())) return t;
   }
+}
+
+/**
+ * The title of a recording as it may go to the server: one that nobody typed has its private parts
+ * hidden with the settings of now (it can be from an older version, or from before a word was added
+ * to "also hide"). What the owner typed stays as typed.
+ * @param {{ title: string, titleEdited?: boolean, source: 'tab'|'screen'|'camera'|null, kind: 'video'|'steps' }} rec
+ * @param {{ hideEmails: boolean, words: string[] }} redaction
+ * @returns {string}
+ */
+export function titleToSend(rec, redaction) {
+  if (rec.titleEdited !== false) return rec.title;
+  // An older version cut a long title before anything was hidden: half an address at the cut.
+  const title = redaction.hideEmails ? rec.title.replace(/\S*@\S*\u2026(?= \(|$)/, '[hidden]') : rec.title;
+  const shown = redactText(title, redaction);
+  return shown.kind === null ? truncate(shown.text, 120) : autoTitle({ source: rec.source, kind: rec.kind, dateText: '' });
 }

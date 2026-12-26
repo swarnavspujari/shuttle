@@ -3,6 +3,7 @@
 import { fileKey } from '../storage.js';
 import { htmlResponse } from '../viewer/layout.js';
 import { shotSize, stepsFromPattern, transcriptFrom, viewerDocument, windowText } from '../viewer/page.js';
+import { reportFrom } from '../viewer/report.js';
 import { summaryFrom } from '../viewer/summary.js';
 import { gate, isMediaRemoved } from './viewer-gate.js';
 
@@ -53,6 +54,7 @@ export async function page(rc) {
     // The column does not exist on a 0.2 database: undefined is "not removed".
     mediaRemoved: isMediaRemoved(v),
     window: windowText(pattern),
+    report: reportFrom(pattern),
     summary: summaryFrom(pattern, v.title),
     link: `${new URL(rc.request.url).origin}/v/${v.slug}`,
   });

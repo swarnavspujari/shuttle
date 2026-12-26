@@ -16,6 +16,21 @@ import { retryDelay } from '../shared/lib.js';
 /** @typedef {import('../shared/types.js').Job} Job */
 /** @typedef {import('../shared/types.js').JobType} JobType */
 
+/**
+ * @param {string} videoId
+ * @param {JobType} type
+ * @param {number} [n] Segment number for `transcribe`.
+ * @param {string} [origin] The server, for `delete-remote`: a removal from one never replaces one from another.
+ * @returns {string}
+ */
+export function jobId(videoId, type, n, origin) {
+  if (type === 'transcribe') return `${videoId}:transcribe:${n}`;
+  return type === 'delete-remote' && origin ? `${videoId}:${type}:${origin}` : `${videoId}:${type}`;
+}
+
+/** @param {{ origin?: string }} a @param {{ origin?: string }} b @returns {boolean} True unless both name a server and they differ. */
+export const sameServer = (a, b) => !a.origin || !b.origin || a.origin === b.origin;
+
 /** Thrown by a handler when it needs a server and none is set up. */
 export class NoServerError extends Error {
   constructor() {
@@ -49,6 +64,7 @@ const WAIT_CODES = new Set([
   ERR.E_SERVER_VERSION,
   ERR.E_EXTENSION_OLD,
   ERR.E_SERVER_NOT_SHUTTLE,
+  ERR.E_SERVER_OTHER,
 ]);
 
 /**
@@ -87,10 +103,13 @@ export function createJobQueue(deps) {
   function blocked(job, all) {
     const open = (/** @type {JobType} */ type) =>
       all.some((j) => j.videoId === job.videoId && j.type === type && j.state !== 'done' && j.state !== 'failed');
+    // Also a refused one: until the old copy is gone, sending again to that server would bring its
+    // link back.
+    const removing = all.some((j) => j.videoId === job.videoId && j.type === 'delete-remote' && j.state !== 'done' && sameServer(j, job));
     if (job.type === 'send-final') return open('tidy') || open('render') || open('create-remote') || open('finish-live');
     if (job.type === 'transcribe' || job.type === 'stitch' || job.type === 'publish') return open('create-remote');
     // A cancelled send deletes its server copy first, or it would delete the new one.
-    if (job.type === 'create-remote') return open('delete-remote');
+    if (job.type === 'create-remote') return removing;
     return false;
   }
 
@@ -236,12 +255,12 @@ export function createJobQueue(deps) {
      * @param {string} videoId
      * @param {JobType} type
      * @param {number} [n] Segment number for `transcribe`.
-     * @param {{ first?: boolean }} [o] `first`: run it before the transcript parts (the steps of
+     * @param {{ first?: boolean, origin?: string }} [o] `origin`: see `Job`. `first`: run it before the transcript parts (the steps of
      *   a capture make its link work; the transcript follows).
      * @returns {Promise<Job>}
      */
-    async queue(videoId, type, n, { first = false } = {}) {
-      const id = type === 'transcribe' ? `${videoId}:transcribe:${n}` : `${videoId}:${type}`;
+    async queue(videoId, type, n, { first = false, origin } = {}) {
+      const id = jobId(videoId, type, n, origin);
       const job = await deps.store.queueJob({
         id,
         videoId,
@@ -252,6 +271,7 @@ export function createJobQueue(deps) {
         version: 0,
         error: null,
         ...(first ? { first } : {}),
+        ...(origin ? { origin } : {}),
       });
       void drain();
       return job;
@@ -303,12 +323,16 @@ export function createJobQueue(deps) {
       await drain();
     },
 
-    /** Resets jobs left `running` by a crash, then runs the queue. @returns {Promise<void>} */
+    /**
+     * Resets jobs left `running` by a crash, then runs the queue. A removal that waits (a refused key,
+     * no server) is tried again each time: its link still works, and no page may be left to ask.
+     * @returns {Promise<void>}
+     */
     async start() {
       if (!started) {
         started = true;
         for (const job of await deps.store.listJobs()) {
-          if (job.state === 'running') await save({ ...job, state: 'pending' });
+          if (job.state === 'running' || (job.type === 'delete-remote' && job.state === 'waiting')) await save({ ...job, state: 'pending' });
         }
       }
       await drain();

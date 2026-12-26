@@ -1,6 +1,6 @@
 {
   "name": "shuttle-server",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "description": "The Shuttle server: a Cloudflare Worker with R2, D1, Workers AI and rate limiting, plain JavaScript modules with JSDoc.",
   "license": "MIT",

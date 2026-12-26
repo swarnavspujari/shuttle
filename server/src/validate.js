@@ -258,6 +258,9 @@ export function checkTranscript(text) {
 /** Optional text fields of a Pattern step and their longest length (pattern-format 1.2). */
 const STEP_TEXT_LIMITS = /** @type {const} */ ([['section', 80], ['note', 500], ['said', 600]]);
 
+/** The longest "What I expected" and "What happened instead" of a bug report (pattern-format 1.1). */
+const REPORT_TEXT_LIMIT = 1000;
+
 /**
  * Checks a pattern.json body (contracts 10.4: the server's copy of the size and shape checks).
  * @param {string} text
@@ -270,6 +273,19 @@ export function checkPattern(text) {
   if (p.schemaVersion !== 1) throw new BadRequest('pattern.json schemaVersion must be 1.');
   if (!Array.isArray(p.steps) || p.steps.length > 300) {
     throw new BadRequest('pattern.json steps must be a list of up to 300 items.');
+  }
+  // Optional, null or missing means a guide. A type this version does not know is stored as it is.
+  if (p.report !== null && p.report !== undefined) {
+    if (!isPlainObject(p.report) || typeof p.report.type !== 'string' || p.report.type.length < 1 || p.report.type.length > 40) {
+      throw new BadRequest('pattern.json report must be null or an object with a type.');
+    }
+    for (const field of ['expected', 'actual']) {
+      const v = p.report[field];
+      if (v === null || v === undefined) continue;
+      if (typeof v !== 'string' || v.length < 1 || Array.from(v).length > REPORT_TEXT_LIMIT) {
+        throw new BadRequest(`pattern.json report ${field} must be null or a string of 1 to ${REPORT_TEXT_LIMIT} characters.`);
+      }
+    }
   }
   for (const s of p.steps) {
     if (!isPlainObject(s)) throw new BadRequest('pattern.json has a step that is not an object.');

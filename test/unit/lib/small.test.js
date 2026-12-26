@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { retryDelay } from '../../../src/lib/backoff.js';
 import { base64url, isVideoId, newStepId, newVideoId } from '../../../src/lib/ids.js';
 import { bubbleRect, clampBubble, TAB_BUBBLE_DIAMETER } from '../../../src/lib/layout.js';
-import { autoTitle, safeFileName } from '../../../src/lib/names.js';
+import { autoTitle, safeFileName, titleToSend } from '../../../src/lib/names.js';
 import { fullPartsAvailable, partCount, partRange } from '../../../src/lib/parts.js';
 import { cleanLine, stripControl, truncate } from '../../../src/lib/text.js';
 import { hostOf, isRestrictedUrl, normalizeServerOrigin, serverLinkOrNull } from '../../../src/lib/urls.js';
@@ -171,6 +171,26 @@ test('2c names: autoTitle is the recorded tab\'s title, else plain words; a date
   assert.equal(autoTitle({ source: 'screen', kind: 'video', dateText: 'Dec 13', timeText: '12:46 AM', existing }), 'Screen recording (Dec 13, 12:46 AM) 2');
   assert.equal(autoTitle({ source: 'tab', kind: 'video', pageTitle: 'x'.repeat(500), dateText: 'd' }).length, 120);
   assert.ok(autoTitle({ source: 'tab', kind: 'video', pageTitle: 'x'.repeat(500), dateText: 'Dec 13', existing: [`${'x'.repeat(119)}\u2026`] }).length <= 120);
+});
+
+test('names: an automatic title never carries what the "hide" settings hide; a typed one is left alone', () => {
+  const tab = /** @type {const} */ ({ source: 'tab', kind: 'video', dateText: 'Dec 13' });
+  const redaction = { hideEmails: true, words: ['falcon'] };
+  assert.equal(autoTitle({ ...tab, pageTitle: 'Inbox (3) - jane@example.com', redaction }), 'Inbox (3) - [hidden]');
+  assert.equal(autoTitle({ ...tab, pageTitle: 'Inbox (3) - jane@example.com', redaction: { hideEmails: false, words: [] } }), 'Inbox (3) - jane@example.com');
+  // Private as a whole (the user's word is in it): the plain name.
+  assert.equal(autoTitle({ ...tab, pageTitle: 'Falcon launch plan', redaction }), 'Tab recording');
+  assert.equal(autoTitle({ ...tab, source: null, kind: 'steps', pageTitle: 'jane@example.com', redaction }), 'Steps');
+  // The cut at 120 characters does not leave half an address.
+  assert.ok(!autoTitle({ ...tab, pageTitle: `${'x '.repeat(55)}jane.longer@example.com`, redaction }).includes('jane'));
+
+  const rec = /** @type {const} */ ({ source: 'tab', kind: 'video', title: 'Inbox - jane@example.com', titleEdited: false });
+  assert.equal(titleToSend(rec, redaction), 'Inbox - [hidden]');
+  assert.equal(titleToSend({ ...rec, title: 'Inbox - [hidden]' }, redaction), 'Inbox - [hidden]');
+  assert.equal(titleToSend({ ...rec, title: 'Falcon plan (Dec 13)' }, redaction), 'Tab recording');
+  assert.equal(titleToSend({ ...rec, title: 'Mail \u2014 jane.doe@exam\u2026' }, redaction), 'Mail \u2014 [hidden]');
+  assert.equal(titleToSend({ ...rec, title: 'Mail \u2014 jane.doe@exam\u2026 (Dec 13)' }, redaction), 'Mail \u2014 [hidden] (Dec 13)');
+  assert.equal(titleToSend({ ...rec, titleEdited: true }, redaction), 'Inbox - jane@example.com');
 });
 
 test('text: strips control and direction characters, keeps newlines, cuts with an ellipsis', () => {

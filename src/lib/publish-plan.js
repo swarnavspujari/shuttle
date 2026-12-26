@@ -20,7 +20,7 @@ export function narrationKey(t) {
 
 /**
  * @param {{ hideEmails: boolean, words: string[] }} settings The "hide" settings that decide what
- *   is hidden in `said`, `note` and `section`.
+ *   is hidden in `said`, `note` and `section`, in a bug report and in a typed "Done when".
  * @returns {string} A short fingerprint (not the words): it changes when the settings do.
  */
 export function redactionKey({ hideEmails, words }) {
@@ -35,7 +35,7 @@ export function redactionKey({ hideEmails, words }) {
  * @property {number} patternVersion `sentPatternVersion` of the video.
  * @property {number} steps `remote.sentSteps`.
  * @property {string} edits `remote.sentStepsEdits`.
- * @property {string} text `remote.sentText` (title, goal, link, password).
+ * @property {string} text `remote.sentText` (title, goal, link, password, bug report, "Done when").
  * @property {string} narration `remote.sentTranscript`.
  * @property {string|undefined} redaction `remote.sentRedaction` (missing: sent by an older version).
  */

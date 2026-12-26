@@ -72,3 +72,15 @@ test('the page copy gives the same answers as src/lib for fields, values, texts,
     assert.equal(core.isStableClass(t), selectors.isStableClass(t), t);
   }
 });
+
+test('text cut off by Stop: an unfinished address or number at its end is hidden', () => {
+  for (const [value, want] of [
+    ['pat.smith@example', '[hidden]'],
+    ['mail pat@', 'mail [hidden]'],
+    ['4111 1111 1111', '[hidden]'],
+    ['card 123-45-67', 'card [hidden]'],
+    ['Room 12345', 'Room 12345'],
+    ['Silver otter', 'Silver otter'],
+    ['pat@example.com wrote', 'pat@example.com wrote'],
+  ]) assert.equal(core.hideUnfinished(String(value)), want);
+});

@@ -132,10 +132,11 @@ finds no Shuttle server in the account you are signed in to, it stops and tells 
 
 The share page is a document (0.3): a Pattern's sections, notes and what the author said show under each step, a video link
 with sections gets a chapter list and a generated `/v/{slug}/chapters.vtt` (nothing extra is stored), "Print or save as PDF"
-gives a clean printout with a readable close-up of each step, the top of the page says the goal, what to have ready, where to start and what it was recorded with, and a link whose video was removed to save space keeps showing its steps.
+gives a clean printout with a readable close-up of each step, a bug report shows what was expected and what happened instead first, the top of the page says the goal, what to have ready, where to start and what it was recorded with, and a link whose video was removed to save space keeps showing its steps.
 
-Your videos, links and secrets are kept. Shuttle 0.3.1 has no new database change; the update brings the
-summary on the share page, readable printouts and narration on the right step.
+Your videos, links and secrets are kept. Shuttle 0.4.0 has no new database change; the update brings bug
+reports and the new icons on the share page. 0.3.1 had none either; it brought the summary on the share page,
+readable printouts and narration on the right step.
 
 Shuttle 0.3.0 needs this update for the new share page and the
 optional "Remove videos after" rule: it adds migration `0005_retention.sql` (applied by `npm run update`

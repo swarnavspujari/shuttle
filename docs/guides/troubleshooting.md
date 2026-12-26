@@ -52,6 +52,15 @@ Click **Reload** on the Shuttle card on `chrome://extensions`. Check the version
   Options.
 - **Steps are missing in screen mode.** Steps are captured in Chrome tabs only.
 
+## Copies in your folder
+
+- **Chrome says it can't open the folder.** Chrome refuses a whole drive (`G:\`) and system folders.
+  Pick or make a folder inside the drive, for example `G:\My Drive\Shuttle`.
+- **"Copy waiting" and "Allow saving to …".** Click the button and choose **Allow on every visit**.
+  Chrome offers that from the second time it asks. After that the copies need no click.
+- **The drive is not connected or full.** The copy waits, and Shuttle tries again by itself.
+- **A video of 4 GB or more failed.** Some drives (FAT32) can't hold files that big. Use **Save file**.
+
 ## Your server
 
 - **"Can't reach your server."** Shuttle keeps your videos on this computer and tries again. Check

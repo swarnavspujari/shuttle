@@ -5,6 +5,8 @@
  * entered, never logged and never put in a URL.
  */
 
+import { send } from '../shared/messaging.js';
+import { MSG, TARGET } from '../shared/protocol.js';
 import { confirmDialog } from '../ui/dialog.js';
 import { h } from '../ui/dom.js';
 import { formatBytes } from '../ui/format.js';
@@ -182,6 +184,8 @@ async function onConnect(event) {
     const box = showConnected({ origin: result.origin, usage: result.usage });
     announce('Connected');
     box.focus();
+    // What waited for a server or a right key goes on (contracts 9.6).
+    void send(TARGET.SW, MSG.JOB_KICK, { videoId: null }).catch(() => undefined);
     return;
   }
   const input = result.field === 'key' ? keyInput : addressInput;

@@ -22,6 +22,7 @@
  * @property {boolean} captureSteps
  * @property {Quality} quality
  * @property {boolean} countdown
+ * @property {boolean} keepHere Nothing of this recording goes to the server (popup, "Keep on this computer").
  */
 
 /**
@@ -79,6 +80,8 @@
  * @property {number} version
  * @property {{ code: string, message: string }|null} error
  * @property {boolean} [first] Runs before the transcript parts.
+ * @property {string} [origin] `delete-remote`: the server that has the copy (another server's "not
+ *   found" would say nothing about it). `create-remote`: the server that "Send link" was asked for.
  */
 
 /**
@@ -89,6 +92,7 @@
  *   retryAt: number|null }|null} transcript
  * @property {'idle'|'saving'|'saved'|'failed'} edit
  * @property {ServerState} server
+ * @property {'none'|'removing'|'waiting'} removal A server copy that still has to be deleted (send-state.js).
  * @property {string|null} link
  */
 
@@ -187,9 +191,17 @@
  * @property {boolean} titleEdited
  * @property {string} [goal] What the video shows how to do, one line, written by the author on the
  *   Steps tab (the Pattern's `goal`; empty or missing means the title).
+ * @property {string} [doneWhen] The author's "Done when" (the Pattern's `expectedResult`), one line;
+ *   empty or missing means the automatic text.
+ * @property {{ on: boolean, expected: string, actual: string }} [bugReport] The recording is a bug
+ *   report (`on`): "What I expected" and "What happened instead", as typed. Turned off, the texts
+ *   stay here and nothing of them is published. Missing: a guide.
  * @property {number} createdAt
  * @property {boolean} [withServer] A server was set up when the recording started, so it is sent by
  *   itself, also after a crash. Missing: recorded by 0.3.0 or before (not known).
+ * @property {boolean} [keepHere] The owner keeps it on this computer: recorded with "Keep on this
+ *   computer", removed from the server, or its send cancelled. No job may send any of it (tasks.js);
+ *   only "Send link" clears it.
  * @property {'recording'|'recovered'|'ready'|'failed'} state `failed`: nothing could be saved
  *   (an empty or unreadable file); the review page says so and offers Delete.
  * @property {StopReason|null} stopReason
@@ -209,6 +221,7 @@
  *   finalUploadId: string|null, sentEditsVersion: number, hasPassword: boolean,
  *   expiresAt: string|null, allowDownload: boolean, revoked: boolean,
  *   viewCount: number, partSize?: number, sentSteps?: number, triedSteps?: number,
+ *   sentReport?: boolean, triedReport?: boolean,
  *   hide?: { uploadId: string|null, minVersion: number }|null }|null} remote `partSize`: of the
  *   live upload, as the server answered (resuming it after Stop or a crash needs the same part
  *   size). `hide`: the link is hidden ("almost ready") because an edit removes a part the served
@@ -216,7 +229,8 @@
  *   could be opened); only a final file of `editsVersion` >= `minVersion` may replace the copy.
  *   `sentSteps`: steps of the last publish that finished. `triedSteps`: while a publish has not
  *   finished, the highest step position that may have a picture on the server; 0 after one that
- *   finished; missing on a link made before 0.3.1.
+ *   finished; missing on a link made before 0.3.1. `sentReport`, `triedReport`: the same for a bug
+ *   report, whose Pattern is sent also without steps.
  * @property {{ wanted: boolean, done: number, total: number,
  *   state: 'none'|'running'|'limit'|'failed'|'done' }} transcript
  * @property {number} patternVersion
@@ -328,6 +342,49 @@
  * @property {string|null} code
  * @property {Usage|null} usage
  * @property {number} checkedAt
+ */
+
+/**
+ * @typedef {Object} CopyFolder The folder of "Also save a copy to a folder" (contracts 8.5).
+ * @property {string} id Made when the folder is picked; the same folder picked again keeps it.
+ * @property {string} name
+ * @property {FileSystemDirectoryHandle} handle
+ * @property {boolean} on Off keeps the handle, so the same folder can be recognized later.
+ * @property {string[]} before Recordings that were finished when it was turned on: not copied by
+ *   themselves.
+ */
+
+/**
+ * @typedef {'permission'|'missing'|'full'|'too-big'|'preparing'|'unprepared'|'size'|'slow'|'write'} CopyProblem
+ */
+
+/**
+ * @typedef {Object} FolderFile A file Shuttle wrote (or began to write: `done: false`).
+ * @property {number} size
+ * @property {string} tag SHA-256 of the content, or `v{editsVersion}` for the video.
+ * @property {boolean} done
+ * @property {{ size: number, tag: string }|null} prev While `done` is false: what was in the folder
+ *   when the write began (tag `v`: known by its size only).
+ * @property {number} [seen] The wrong size the folder reported after a write.
+ */
+
+/**
+ * @typedef {Object} FolderCopy Row of the store `copies` in `shuttle-folder`: one recording's copy.
+ * @property {string} videoId
+ * @property {string} folderId `CopyFolder.id` of the folder that `dir` and `files` are in.
+ * @property {string|null} dir The recording's own folder. Kept when the recording is renamed.
+ * @property {string} base The name of the video and the captions, without the extension.
+ * @property {Record<string, FolderFile>} files Path in `dir` → what Shuttle wrote there.
+ * @property {'queued'|'copying'|'waiting'|'saved'|'failed'} state `failed`: not tried again until
+ *   the owner asks.
+ * @property {CopyProblem|null} problem Why it waits or failed.
+ * @property {boolean} again The owner asked for it: files that are gone from the folder are written again.
+ * @property {number} queuedAt
+ * @property {number} attempts
+ * @property {number} runAfter
+ * @property {string|null} key What the recording was like when it was copied, or refused as
+ *   `too-big` (`copyKey`).
+ * @property {string[]} kept Files left alone, because they were changed or made outside Shuttle.
  */
 
 /**

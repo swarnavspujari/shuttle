@@ -391,7 +391,7 @@ export async function sendPage(sw, tabId, type, fields, frameId = 0) {
  * @param {{ hideEmails?: boolean, words?: string[] }} [o]
  */
 export async function startSteps(sw, page, tabId, o = {}) {
-  const fields = { sessionId: SESSION_ID, hideEmails: o.hideEmails ?? true, words: o.words ?? [] };
+  const fields = { sessionId: SESSION_ID, hideEmails: o.hideEmails ?? true, words: o.words ?? [], pauses: [] };
   // Without webNavigation, the frames are reached one by one through their ids from Playwright.
   await sw.evaluate(
     async ({ tabId: id, fields: f }) => {

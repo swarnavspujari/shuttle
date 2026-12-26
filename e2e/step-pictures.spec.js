@@ -34,7 +34,7 @@ async function record({ context, extensionId, serviceWorker }, path, act) {
   const tabId = await tabIdOf(serviceWorker, `${server.origin}/pages/`);
   const popup = await openSender(context, extensionId, 'popup');
   const { sessionId, videoId } = await ask(popup, 'sw', 'sw/rec-start', {
-    options: { kind: 'steps', source: null, camera: false, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: true, quality: 'standard', countdown: false },
+    options: { kind: 'steps', source: null, camera: false, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: true, quality: 'standard', countdown: false, keepHere: false },
     tabId,
     streamId: null,
   });

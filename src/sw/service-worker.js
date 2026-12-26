@@ -9,7 +9,7 @@
 import { PATHS } from '../shared/constants.js';
 import { migrateSettings } from '../shared/settings.js';
 import { MSG, TARGET, routeCheck, toErrorResponse } from '../shared/protocol.js';
-import { PROGRESS_KEY, REC_KEY, getRecState } from '../shared/state.js';
+import { FOLDER_COPY_KEY, PROGRESS_KEY, REC_KEY, getRecState } from '../shared/state.js';
 import { closeIfIdle, ensureOffscreen, forwardJob, recoverIfNeeded } from './offscreen.js';
 import {
   focusRecording,
@@ -20,7 +20,7 @@ import {
   startRecording,
 } from './record.js';
 import { frameHello, frameLayout, isTabSession, mountUi, openReview, setBadge, unmountUi, updateUi } from './ui.js';
-import { checkStep, drainSteps, onStepEvent, onStepLeft, onStepPreshot, startSteps, stopSteps } from './steps.js';
+import { checkStep, drainSteps, endPause, onStepEvent, onStepLeft, onStepPreshot, startSteps, stopSteps } from './steps.js';
 
 /** @typedef {import('../shared/types.js').RecState} RecState */
 
@@ -42,6 +42,9 @@ let stateChain = Promise.resolve();
  */
 async function applyRecState(next) {
   const prev = await getRecState();
+  if (prev?.state === 'paused' && prev.captureSteps && prev.sessionId === next?.sessionId && (next.state === 'recording' || next.state === 'countdown')) {
+    await endPause(prev, next.clockAt);
+  }
   await chrome.storage.session.set({ [REC_KEY]: next });
   await setBadge(next).catch(() => undefined);
 
@@ -100,12 +103,23 @@ async function handle(msg, sender) {
       return startRecording(/** @type {any} */ (msg), sender);
     case MSG.OPEN_RECORDER:
       return openRecorder(/** @type {any} */ (msg));
-    case MSG.REC_STATE:
-      stateChain = stateChain.then(() => applyRecState(msg['state'])).catch(() => undefined);
+    case MSG.REC_STATE: {
+      /** @type {RecState|null} */
+      let prev = null;
+      stateChain = stateChain
+        .then(async () => {
+          prev = await getRecState();
+          await applyRecState(msg['state']);
+        })
+        .catch(() => undefined);
       await stateChain;
+      const was = /** @type {RecState|null} */ (prev);
       // Stop waits for this answer: the steps made before it are on their way to the recorder first.
-      if (msg['state']?.state === 'stopping' && msg['state'].captureSteps) await drainSteps();
+      if (msg['state']?.state === 'stopping' && msg['state'].captureSteps) {
+        await drainSteps(was?.state === 'recording' && was.sessionId === msg['state'].sessionId ? msg['state'] : null);
+      }
       return {};
+    }
     case MSG.PROGRESS:
       await applyProgress(msg['videoId'], msg['progress']);
       return {};
@@ -143,9 +157,17 @@ async function handle(msg, sender) {
     case MSG.JOB_RETRY:
       return forwardJob(MSG.RETRY, { videoId: msg['videoId'], job: msg['job'] });
     case MSG.JOB_DELETE:
-      return forwardJob(MSG.DELETE_VIDEO, { videoId: msg['videoId'] });
+      return forwardJob(MSG.DELETE_VIDEO, { videoId: msg['videoId'], origin: msg['origin'] });
     case MSG.JOB_SEND:
       return forwardJob(MSG.SEND, { videoId: msg['videoId'], cancel: msg['cancel'] });
+    case MSG.JOB_UNSEND:
+      return forwardJob(MSG.UNSEND, { videoId: msg['videoId'] });
+    case MSG.FOLDER_SAVE:
+      return forwardJob(MSG.FOLDER_COPY, { videoId: msg['videoId'] });
+    case MSG.FOLDER_STATE:
+      // The pages watch this key and read the copy from the store.
+      await chrome.storage.session.set({ [FOLDER_COPY_KEY]: { videoId: msg['videoId'], at: Date.now() } });
+      return {};
     case MSG.OFFSCREEN_IDLE:
       return closeIfIdle();
     case MSG.LIFECYCLE:

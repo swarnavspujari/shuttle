@@ -32,7 +32,7 @@ Why it exists:
 - **A transcript and a Pattern.** Your server writes the transcript. The Pattern turns a recording
   into steps someone can repeat, and an agent can replay.
 
-![The Shuttle popup. It shows the choices This tab, Screen or window and Camera only, switches for Camera, Microphone and Capture steps, and the Record button.](docs/images/popup.png)
+![The Shuttle popup. It shows the choices This tab, Screen or window and Camera only, switches for Camera, Microphone and Capture steps, the Record button, and the choice Send to my server or Keep on this computer.](docs/images/popup.png)
 
 - Chrome 120 or later. Only Chrome is supported and tested.
 - Record, trim, save a file and make a Pattern without any server. Links and transcripts need
@@ -203,6 +203,20 @@ A video you recorded before you connected has no link yet: open it and click **S
 **Send link** in its menu in the library). Shuttle sends the saved file to your server, which makes
 the transcript from that file, and copies the link when it is ready. **Cancel** stops sending and deletes the half-sent copy from
 your server; the video stays on your computer. **Save file** works for every video.
+
+Not every recording has to go to your server. In the popup, choose **Keep on this computer**
+instead of **Send to my server**: nothing of that recording is sent, so it has no link and no
+transcript. To take one off your server later, choose **Remove from server, keep here** in its menu
+in the library (or in **Link settings**): the link stops working and the recording stays here.
+**Send link** sends either of them again, with a new link. Recordings on this computer are in the
+browser's own storage and go when you remove Shuttle; use **Save file** for a real file.
+
+**Also save a copy to a folder** (in Settings) writes every new recording to a folder you pick, such
+as one inside your Google Drive (`G:\My Drive\Shuttle`; Chrome refuses the drive itself). When Chrome
+asks, choose **Allow on every visit**. Whatever syncs that folder uploads the copies.
+
+A recording can also be a **bug report**: choose it on the review page and say what you expected and
+what happened instead. The link and **Copy for AI** then start with that.
 
 ## Install Shuttle on Windows
 

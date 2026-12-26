@@ -10,6 +10,8 @@
 
 export const REC_KEY = 'rec';
 export const PROGRESS_KEY = 'progress';
+/** Which copy in the owner's folder changed last (`sw/folder-state`). */
+export const FOLDER_COPY_KEY = 'folderCopy';
 
 /** @returns {Promise<RecState|null>} The live session, or null when idle. */
 export async function getRecState() {

@@ -314,6 +314,23 @@ test('attachNarration: ordinary speech with "at" and an address is kept', () => 
   ]) assert.equal(saidOf(text), text);
 });
 
+test('hidePrivateText: a line break inside a private part does not show it', () => {
+  const o = { hideEmails: true, words: ['Project Zebra'] };
+  for (const gap of ['\n', '  ', ' \n\n ', '\t']) {
+    assert.equal(hidePrivateText(`About Project${gap}Zebra.`, o), '[hidden]');
+    assert.ok(!hidePrivateText(`my code is${gap}482913`, o).includes('482913'), JSON.stringify(gap));
+    assert.ok(!hidePrivateText(`my code is 482${gap}913`, o).includes('913'));
+    assert.ok(!hidePrivateText(`Card 4111 1111${gap}1111 1111 ok`, o).includes('1111'));
+  }
+  assert.equal(hidePrivateText('x', { words: ['a  b'] }), 'x');
+  assert.equal(hidePrivateText('A\nB', { words: ['a  b'] }), '[hidden]');
+  for (const mail of ['jane\n@acme.com', 'jane@\nacme.com', 'jane@acme\n.com']) {
+    assert.equal(hidePrivateText(`Ask ${mail} now`, o), 'Ask [hidden] now');
+    assert.equal(hidePrivateText(`Ask ${mail} now`, { hideEmails: false }), `Ask ${mail} now`);
+  }
+  assert.equal(hidePrivateText('Line one.\nLine 2 of 3.', o), 'Line one.\nLine 2 of 3.');
+});
+
 test('hidePrivateText: a note that was typed is not read as speech', () => {
   assert.equal(hidePrivateText('Write to jane at example.com.'), 'Write to jane at example.com.');
 });

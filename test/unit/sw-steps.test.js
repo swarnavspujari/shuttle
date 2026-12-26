@@ -489,3 +489,35 @@ test('review 3: a step under 0.5 s after a picture of another page (or address) 
   await onStepEvent(click({ ownPage: false }), { ...PAGE_A_SENDER, frameId: 4 });
   assert.equal(calls.offscreen.at(-1)?.['reuseLast'], true);
 });
+
+/** `drainSteps` against a page that answers with `answer`. @param {(m: any) => Promise<any>} answer */
+async function flushWith(answer) {
+  const calls = fakeChrome();
+  const g = /** @type {any} */ (globalThis);
+  g.chrome.tabs.sendMessage = async (/** @type {number} */ _tab, /** @type {any} */ m) => {
+    calls.page.push(m);
+    return answer(m);
+  };
+  const { drainSteps, endPause } = await load();
+  const rec = /** @type {any} */ ({ sessionId: SESSION, captureSteps: true, state: 'stopping', tabId: 7, clockAt: 10 });
+  return { calls, drainSteps, endPause, rec };
+}
+
+test('the page hears of a pause that ended, and is asked for unsent typing only at Stop while recording', async () => {
+  const { calls, drainSteps, endPause, rec } = await flushWith(async () => ({ ok: true }));
+  await endPause(rec, 20);
+  await drainSteps(null);
+  await drainSteps(rec);
+  assert.deepEqual(calls.page.map((m) => [m['type'], m['from'], m['to'], m['stoppedAt']]), [['page/steps-paused', 10, 20, undefined], ['page/steps-flush', undefined, undefined, 10]]);
+});
+
+test('Stop: a page that never answers, or is gone, does not hold it', async () => {
+  const hung = await flushWith(() => new Promise(() => undefined));
+  let at = Date.now();
+  await hung.drainSteps(hung.rec);
+  assert.ok(Date.now() - at < 1500);
+  const gone = await flushWith(() => Promise.reject(new Error('gone')));
+  at = Date.now();
+  await gone.drainSteps(gone.rec);
+  assert.ok(Date.now() - at < 300);
+});

@@ -3,7 +3,7 @@
  * The control pill frame (docs/product/screens.md 4). Loaded by the page host as `pill.html`; it
  * asks the service worker for its session (`sw/frame-hello`) and stays inert without one. Reads
  * the recording state from `chrome.storage.session` and sends `off/command`. Stop, Finish, Start
- * over and Delete act only on a click the person could see (`visibilityGuard`).
+ * over and Delete act only on a press the person could see (`visibilityGuard`).
  */
 
 import { MSG, TARGET } from '../../shared/protocol.js';

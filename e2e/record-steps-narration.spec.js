@@ -16,7 +16,7 @@ test.use({ extraBrowserArgs: ['--use-fake-ui-for-media-stream', '--use-fake-devi
 /** @param {Record<string, unknown>} [o] */
 const stepsOptions = (o = {}) => ({
   kind: 'steps', source: null, camera: false, cameraDeviceId: null, mic: true, micDeviceId: null,
-  tabAudio: false, captureSteps: true, quality: 'standard', countdown: false, ...o,
+  tabAudio: false, captureSteps: true, quality: 'standard', countdown: false, keepHere: false, ...o,
 });
 
 /** @param {import('@playwright/test').Page} popup @param {string} videoId */

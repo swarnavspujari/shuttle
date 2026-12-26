@@ -75,6 +75,8 @@ const FORBIDDEN_MANIFEST_KEYS = Object.freeze([
 const NET_DIR = 'src/net/';
 /** The only folder that may touch IndexedDB and the origin private file system. */
 const STORE_DIR = 'src/store/';
+/** The only file that may open a folder picker: "Also save a copy to a folder". */
+const FOLDER_PICKER_FILE = 'src/ui/folder-access.js';
 
 const CREATE_DOM_HINT = 'build DOM with createElement and textContent';
 const NO_NETWORK_HINT =
@@ -139,8 +141,8 @@ const JS_RULES = [
   },
   {
     // Saving goes through chrome.downloads in the review and library pages, never through a file
-    // picker. The pickers also need a user gesture that the code cannot prove.
-    pattern: /\b(?:showDirectoryPicker|showSaveFilePicker|showOpenFilePicker)\b/g,
+    // picker. The one exception is the owner's folder (FOLDER_PICKER_FILE, in RESTRICTED_APIS).
+    pattern: /\b(?:showSaveFilePicker|showOpenFilePicker)\b/g,
     message: 'file pickers are forbidden: saving uses chrome.downloads',
   },
   {
@@ -237,6 +239,13 @@ const RESTRICTED_APIS = [
     allowed: [],
     message:
       'web storage and Cache Storage are forbidden: use chrome.storage or the store in src/store/',
+  },
+  {
+    // The folder the owner picks is a second place where recordings go, so exactly one reviewed
+    // file can choose it. What is written there goes through src/store/folder-writer.js.
+    pattern: /\bshowDirectoryPicker\b/g,
+    allowed: [FOLDER_PICKER_FILE],
+    message: `showDirectoryPicker is allowed only in ${FOLDER_PICKER_FILE} (the owner's folder for copies)`,
   },
   {
     pattern: /\brequestPermission\b/g,

@@ -174,12 +174,20 @@ export async function sessionFromSw() {
   }
 }
 
+/** How long after its press a click still counts by what was visible at the press. */
+const PRESS_MS = 1000;
+
 /**
  * Guards the pill's destructive controls against clicks on a control the person cannot see
  * (contracts.md 5.3, clickjacking: the page may set `opacity: 0` or a filter on `<html>`, or cover
- * the frame). Where IntersectionObserver v2 is supported, a pointer click counts only while the
- * control is reported visible (`isVisible`: unoccluded, no opacity, filter or transform effect);
- * elsewhere it must at least be trusted. Keyboard activation (a trusted click with `detail` 0)
+ * the frame). Where IntersectionObserver v2 is supported, a pointer click counts only when the
+ * control was reported visible (`isVisible`: unoccluded, no opacity, filter or transform effect)
+ * at the press that began it, on that same control; elsewhere it must at least be trusted.
+ *
+ * The press decides, not the click: pressing takes the focus out of the page, so text typed there
+ * becomes a step and Shuttle hides its own frames for the picture before the button is let go. And
+ * a page that covers the control could take the cover away once the press has begun. A press held
+ * longer than PRESS_MS counts only if the control is visible at the end too. Keyboard activation (a trusted click with `detail` 0)
  * always counts: the page cannot move focus to a control inside the frame.
  * @returns {{ watch: (el: Element) => void, allows: (e: Event) => boolean }}
  */
@@ -190,26 +198,43 @@ export function visibilityGuard() {
     'isVisible' in IntersectionObserverEntry.prototype;
   /** @type {WeakMap<Element, boolean>} */
   const visible = new WeakMap();
+  /** @param {IntersectionObserverEntry[]} entries */
+  const note = (entries) => {
+    for (const entry of entries) visible.set(entry.target, /** @type {any} */ (entry).isVisible === true);
+  };
   const observer = supported
     ? new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            visible.set(entry.target, /** @type {any} */ (entry).isVisible === true);
-          }
-        },
+        note,
         /** @type {IntersectionObserverInit} */ (
           /** @type {unknown} */ ({ threshold: [1], trackVisibility: true, delay: 100 })
         ),
       )
     : null;
+  /** @param {Element} el */
+  const seen = (el) => {
+    // Reports that are made but not delivered yet count too.
+    note(observer?.takeRecords() ?? []);
+    return visible.get(el) === true;
+  };
+  /** The press that is going on, when it began on a control that was visible. @type {{ el: Element, id: number, at: number }|null} */
+  let press = null;
+  if (observer) {
+    window.addEventListener('pointerdown', (e) => {
+      const el = e.composedPath().find((n) => n instanceof Element && visible.has(n));
+      press = e.isTrusted && e.button === 0 && el instanceof Element && seen(el) ? { el, id: e.pointerId, at: e.timeStamp } : null;
+    }, true);
+    window.addEventListener('pointercancel', () => (press = null), true);
+  }
   return {
     watch: (el) => observer?.observe(el),
     allows: (e) => {
       if (!e.isTrusted) return false;
       if (e instanceof MouseEvent && e.detail === 0) return true;
       if (!observer) return true;
-      const target = e.currentTarget instanceof Element ? e.currentTarget : null;
-      return target !== null && visible.get(target) === true;
+      const p = press;
+      press = null;
+      if (!p || p.el !== e.currentTarget || !(e instanceof PointerEvent) || p.id !== e.pointerId) return false;
+      return e.timeStamp - p.at <= PRESS_MS || seen(p.el);
     },
   };
 }

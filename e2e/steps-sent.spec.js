@@ -24,7 +24,7 @@ async function startServer() {
 /** @param {boolean} mic */
 const stepsOptions = (mic) => ({
   kind: 'steps', source: null, camera: false, cameraDeviceId: null, mic, micDeviceId: null,
-  tabAudio: false, captureSteps: true, quality: 'standard', countdown: false,
+  tabAudio: false, captureSteps: true, quality: 'standard', countdown: false, keepHere: false,
 });
 
 /** @param {Page} popup @param {string} videoId @returns {Promise<Record<string, any>[]>} */

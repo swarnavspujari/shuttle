@@ -44,7 +44,7 @@ import { getApi } from './server.js';
  * Where the session queues follow-up work. In the offscreen document it is the job queue; in the
  * control window (screen mode) it writes the job to IndexedDB and asks the offscreen document to
  * run it (the window closes after Stop).
- * @typedef {{ queue: (videoId: string, type: import('../shared/types.js').JobType, n?: number, o?: { first?: boolean }) => Promise<unknown> }} JobSink
+ * @typedef {{ queue: (videoId: string, type: import('../shared/types.js').JobType, n?: number, o?: { first?: boolean, origin?: string }) => Promise<unknown> }} JobSink
  */
 
 /**
@@ -316,8 +316,8 @@ export async function begin(msg) {
   }
 
   if (options.kind === 'steps' && options.mic) {
-    // Narration is for the transcript, which needs a server: without one the mic stays closed.
-    if (await getApi().catch(() => null)) {
+    // Narration is for the transcript, which the server makes: without one the mic stays closed.
+    if (await serverOf(l)) {
       const narration = await acquireNarration(options.micDeviceId);
       // Cancelled or discarded while the mic opened: close it again, keep nothing.
       if (live !== l) {
@@ -334,8 +334,12 @@ export async function begin(msg) {
   }
 
   const existing = await db.listVideos().then((list) => list.map((v) => v.title), () => []);
-  const withServer = (await getApi().catch(() => null)) !== null;
-  await db.putVideo({ ...newVideoRecord(l, now, { pageTitle: msg.pageTitle ?? null, existing }), withServer });
+  const withServer = (await serverOf(l)) !== null;
+  await db.putVideo({
+    ...newVideoRecord(l, now, { pageTitle: msg.pageTitle ?? null, existing }),
+    withServer,
+    ...(options.keepHere ? { keepHere: true } : {}),
+  });
   l.remote = startRemote(l);
   await setupSegments(l);
   if (l.narration && !l.segmenter) {
@@ -352,6 +356,16 @@ export async function begin(msg) {
     await startTake(l);
   }
   return {};
+}
+
+/**
+ * The server this recording goes to: none when there is none, or when the owner keeps this one on
+ * this computer. Everything the session sends starts from here.
+ * @param {Live} l
+ * @returns {Promise<Api|null>}
+ */
+async function serverOf(l) {
+  return l.options.keepHere ? null : getApi().catch(() => null);
 }
 
 /**
@@ -374,6 +388,7 @@ function newVideoRecord(l, now, names) {
       dateText: new Date(now).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
       timeText: new Date(now).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
       existing: names.existing,
+      redaction: { hideEmails: l.hideEmails, words: l.words },
     }),
     titleEdited: false,
     createdAt: now,
@@ -403,7 +418,7 @@ function newVideoRecord(l, now, names) {
  * @returns {Promise<void>}
  */
 async function startRemote(l) {
-  const api = await getApi().catch(() => null);
+  const api = await serverOf(l);
   if (!api || live !== l) return;
   l.api = api;
   l.rec.server = 'connecting';
@@ -484,8 +499,7 @@ async function setupSegments(l) {
   const ctx = l.media ? l.media.audioContext : (l.narration?.audioContext ?? null);
   const mixBus = l.media ? l.media.mixBus : (l.narration?.mixBus ?? null);
   if (!ctx || !mixBus) return;
-  const api = await getApi().catch(() => null);
-  if (!api) return;
+  if (!(await serverOf(l))) return;
   try {
     await ctx.audioWorklet.addModule(new URL('./pcm-tap.worklet.js', import.meta.url));
   } catch {
@@ -837,7 +851,7 @@ async function remove(l) {
     try {
       await api.deleteVideo(videoId);
     } catch {
-      await jobs?.queue(videoId, 'delete-remote');
+      await jobs?.queue(videoId, 'delete-remote', undefined, { origin: api.origin });
     }
   }
   live = null;
@@ -1027,7 +1041,7 @@ export async function recover(closedVideoId = null) {
     }));
     recovered.push(rec.id);
     // Only what was meant for a server is sent: one connected since then does not count.
-    const sends = rec.remote !== null || rec.withServer === true;
+    const sends = !rec.keepHere && (rec.remote !== null || rec.withServer === true);
     // A part that was stored but whose `transcribe` was not queued yet (the document died between
     // the two) would never be transcribed: queue every part that is not done (safe to repeat).
     if (!empty && sends) for (const part of parts) if (part.state !== 'done') await jobs?.queue(rec.id, 'transcribe', part.n);

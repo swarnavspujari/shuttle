@@ -35,6 +35,7 @@ import { getHideWords, setHideEmails, setHideWords } from '../store/db.js';
  * @property {string[]} hideWords (at most 50, each 1 to 40 characters)
  * @property {boolean} allSitesAsked true once the all-pages ask (section 3.6) was shown
  * @property {'video'|'steps'} lastKind The kind the popup preselects (the last one started or picked).
+ * @property {boolean} keepHere The popup's "Keep on this computer": new recordings are not sent to the server.
  * @property {boolean} stepsHintSeen true once the "Steps + narration" hint was closed or a steps capture started
  * @property {{ corner: 'top-left'|'top-right'|'bottom-left'|'bottom-right',
  *   size: 'S'|'M'|'L' }} screenBubble
@@ -65,6 +66,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   hideWords: /** @type {readonly string[]} */ (Object.freeze([])),
   allSitesAsked: false,
   lastKind: /** @type {Settings['lastKind']} */ ('video'),
+  keepHere: false,
   stepsHintSeen: false,
   screenBubble: Object.freeze({
     corner: /** @type {Settings['screenBubble']['corner']} */ ('bottom-left'),
@@ -152,6 +154,7 @@ export function normalizeSettings(raw) {
     hideWords: words(r['hideWords']),
     allSitesAsked: bool(r['allSitesAsked'], d.allSitesAsked),
     lastKind: oneOf(r['lastKind'], KINDS, d.lastKind),
+    keepHere: bool(r['keepHere'], d.keepHere),
     stepsHintSeen: bool(r['stepsHintSeen'], d.stepsHintSeen),
     screenBubble: {
       corner: oneOf(bubble['corner'], CORNERS, d.screenBubble.corner),
@@ -256,6 +259,7 @@ export function toRecOptions(settings, kind) {
       captureSteps: true,
       quality: settings.quality,
       countdown: false,
+      keepHere: settings.keepHere,
     };
   }
   return {
@@ -269,6 +273,7 @@ export function toRecOptions(settings, kind) {
     captureSteps: settings.captureSteps,
     quality: settings.quality,
     countdown: settings.countdown,
+    keepHere: settings.keepHere,
   };
 }
 

@@ -9,6 +9,7 @@ import { html, raw } from '../html.js';
 import { chaptersFrom } from './chapters.js';
 import { documentHtml, formatDate, formatDuration, icon } from './layout.js';
 import { playerHtml } from './player.js';
+import { reportHtml } from './report.js';
 import { ALMOST_READY, stateCard } from './states.js';
 import { summaryHtml } from './summary.js';
 import { cleanText } from './text.js';
@@ -233,8 +234,9 @@ function chapterList(chapters) {
  *   slug: string, title: string, kind: 'video'|'steps', createdAt: number, durationMs: number,
  *   mediaType: string|null, mediaFinal?: boolean, hasPoster: boolean, files: Set<string>, allowDownload: boolean,
  *   transcript: TranscriptDoc|null, steps: StepView[], shot?: ShotSize,
- *   mediaRemoved?: boolean, window?: string|null, summary?: import('./summary.js').Summary|null, link?: string
- * }} v `mediaRemoved`: the server took the video away (retention) and kept the steps, so the page
+ *   mediaRemoved?: boolean, window?: string|null, summary?: import('./summary.js').Summary|null, link?: string,
+ *   report?: import('./report.js').Report|null
+ * }} v `report`: a bug report's texts, above the summary (a bug report can be without steps). `mediaRemoved`: the server took the video away (retention) and kept the steps, so the page
  *   is the steps page with a notice. `summary` is the block under the title (summary.js), `window` the recorded
  *   window (`windowText`), and `link` the page's own address, which only shows on the printout.
  */
@@ -245,7 +247,7 @@ export function viewerDocument(v) {
   const hasSteps = v.steps.length > 0;
   const metaParts = [formatDate(v.createdAt)];
   if (withVideo) metaParts.push(formatDuration(v.durationMs));
-  if (hasSteps || !withVideo) metaParts.push(`${v.steps.length} ${v.steps.length === 1 ? 'step' : 'steps'}`);
+  if (hasSteps || (!withVideo && !v.report)) metaParts.push(`${v.steps.length} ${v.steps.length === 1 ? 'step' : 'steps'}`);
   const stepsFirst = withVideo && hasSteps && !v.transcript;
   // A page with no video still shows what was said, as text, when the link has a transcript.
   const textTranscript = !withVideo && v.transcript !== null && v.transcript.cues.length > 0 ? v.transcript : null;
@@ -269,7 +271,7 @@ export function viewerDocument(v) {
     <div class="v-actions">
       ${copyForAi(slug, hasAi)}
       ${v.allowDownload && withVideo ? html`<a class="n-btn" href="/v/${slug}/download">${icon('download')}<span>Download</span></a>` : ''}
-      ${hasSteps || textTranscript ? html`<button class="n-btn" type="button" data-print data-js hidden><span>Print or save as PDF</span></button>` : ''}
+      ${hasSteps || textTranscript || v.report ? html`<button class="n-btn" type="button" data-print data-js hidden>${icon('print')}<span>Print or save as PDF</span></button>` : ''}
     </div>
   </header>`;
 
@@ -311,9 +313,9 @@ export function viewerDocument(v) {
   } else {
     main = html`<main class="v-main v-main-steps">
     ${v.mediaRemoved
-      ? html`<div class="v-notice" role="note">${icon('info')}<p>The video was removed to save space. The steps are below.</p></div>`
+      ? html`<div class="v-notice" role="note">${icon('video-off')}<p>The video was removed to save space.${hasSteps || !v.report ? ' The steps are below.' : ''}</p></div>`
       : ''}
-    ${hasSteps ? stepsPanel(slug, v.steps, panelOpts) : html`<p class="v-empty n-muted">${v.mediaRemoved ? 'There are no steps for this video.' : 'This Pattern has no steps yet.'}</p>`}
+    ${hasSteps ? stepsPanel(slug, v.steps, panelOpts) : v.report ? '' : html`<p class="v-empty n-muted">${v.mediaRemoved ? 'There are no steps for this video.' : 'This Pattern has no steps yet.'}</p>`}
     ${textTranscript ? transcriptPanel(textTranscript, false) : ''}
   </main>`;
   }
@@ -327,7 +329,7 @@ export function viewerDocument(v) {
   </dialog>`;
 
   const body = html`<div class="v-page${withVideo ? '' : ' v-page-steps'}">
-  ${header}${summaryHtml(v.summary)}
+  ${header}${reportHtml(v.report)}${summaryHtml(v.summary)}
   ${main}
   <footer class="v-foot n-caption n-muted">Shared with Shuttle${v.link ? html`<span class="v-print-only v-foot-link"> · ${v.link}</span>` : ''}</footer>
 </div>

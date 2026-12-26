@@ -38,6 +38,14 @@
 .n-i-ai { -webkit-mask-image: url(../../icons/ai.svg); mask-image: url(../../icons/ai.svg); }
 .n-i-library { -webkit-mask-image: url(../../icons/library.svg); mask-image: url(../../icons/library.svg); }
 .n-i-restart { -webkit-mask-image: url(../../icons/restart.svg); mask-image: url(../../icons/restart.svg); }
+.n-i-video { -webkit-mask-image: url(../../icons/video.svg); mask-image: url(../../icons/video.svg); }
+.n-i-video-off { -webkit-mask-image: url(../../icons/video-off.svg); mask-image: url(../../icons/video-off.svg); }
+.n-i-pin { -webkit-mask-image: url(../../icons/pin.svg); mask-image: url(../../icons/pin.svg); }
+.n-i-print { -webkit-mask-image: url(../../icons/print.svg); mask-image: url(../../icons/print.svg); }
+.n-i-check-steps { -webkit-mask-image: url(../../icons/check-steps.svg); mask-image: url(../../icons/check-steps.svg); }
+.n-i-file-code { -webkit-mask-image: url(../../icons/file-code.svg); mask-image: url(../../icons/file-code.svg); }
+.n-i-note { -webkit-mask-image: url(../../icons/note.svg); mask-image: url(../../icons/note.svg); }
+.n-i-flag { -webkit-mask-image: url(../../icons/flag.svg); mask-image: url(../../icons/flag.svg); }
 
 /* Record button: the only red button. White on red is 5.3:1. ------------------------------- */
 

@@ -47,6 +47,9 @@ export const MSG = Object.freeze({
   JOB_RETRY: 'sw/retry',
   JOB_DELETE: 'sw/delete-video',
   JOB_SEND: 'sw/send',
+  JOB_UNSEND: 'sw/remove-from-server',
+  FOLDER_SAVE: 'sw/folder-save',
+  FOLDER_STATE: 'sw/folder-state',
   REC_BEGIN: 'off/rec-begin',
   COUNTDOWN_DONE: 'off/countdown-done',
   COUNTDOWN_CANCEL: 'off/countdown-cancel',
@@ -58,6 +61,8 @@ export const MSG = Object.freeze({
   RETRY: 'off/retry',
   DELETE_VIDEO: 'off/delete-video',
   SEND: 'off/send',
+  UNSEND: 'off/remove-from-server',
+  FOLDER_COPY: 'off/folder-copy',
   RECOVER: 'off/recover',
   PING: 'off/ping',
   UI_MOUNT: 'page/ui-mount',
@@ -65,6 +70,8 @@ export const MSG = Object.freeze({
   UI_UNMOUNT: 'page/ui-unmount',
   STEPS_START: 'page/steps-start',
   STEPS_STOP: 'page/steps-stop',
+  STEPS_PAUSED: 'page/steps-paused',
+  STEPS_FLUSH: 'page/steps-flush',
   STEPS_RECTS: 'page/steps-rects',
   UI_FRAME_HELLO: 'page/frame-hello',
   UI_FRAME_LAYOUT: 'page/frame-layout',
@@ -101,6 +108,7 @@ export const ERR = Object.freeze({
   E_SERVER_VERSION: 'E_SERVER_VERSION',
   E_EXTENSION_OLD: 'E_EXTENSION_OLD',
   E_SERVER_NOT_SHUTTLE: 'E_SERVER_NOT_SHUTTLE',
+  E_SERVER_OTHER: 'E_SERVER_OTHER',
   E_SERVER_RATE_LIMITED: 'E_SERVER_RATE_LIMITED',
   E_SERVER_REJECTED: 'E_SERVER_REJECTED',
   E_SERVER_CONFLICT: 'E_SERVER_CONFLICT',
@@ -199,6 +207,7 @@ const COMMANDS = [
   'camera-hide',
   'camera-show',
 ];
+const REMOVAL_STATES = ['none', 'removing', 'waiting'];
 const JOB_TYPES = [
   'create-remote',
   'finish-live',
@@ -253,6 +262,7 @@ export function isRecOptions(v) {
     'captureSteps',
     'quality',
     'countdown',
+    'keepHere',
   ];
   if (!hasExactKeys(v, keys)) return false;
   if (!isOneOf(v['kind'], UI_KINDS)) return false;
@@ -265,6 +275,7 @@ export function isRecOptions(v) {
     isDeviceId(v['micDeviceId']) &&
     isBool(v['tabAudio']) &&
     isBool(v['captureSteps']) &&
+    isBool(v['keepHere']) &&
     isOneOf(v['quality'], QUALITIES) &&
     isBool(v['countdown'])
   );
@@ -326,7 +337,7 @@ export function isRecState(v) {
 /** @param {unknown} v @returns {v is JobProgress} */
 export function isJobProgress(v) {
   if (!isRecord(v)) return false;
-  if (!hasExactKeys(v, ['sending', 'preparing', 'transcript', 'edit', 'server', 'link'])) {
+  if (!hasExactKeys(v, ['sending', 'preparing', 'transcript', 'edit', 'server', 'removal', 'link'])) {
     return false;
   }
   const sending = v['sending'];
@@ -350,6 +361,7 @@ export function isJobProgress(v) {
     transcriptOk &&
     isBool(v['preparing']) &&
     isOneOf(v['edit'], EDIT_STATES) &&
+    isOneOf(v['removal'], REMOVAL_STATES) &&
     isOneOf(v['server'], SERVER_STATES) &&
     isStrOrNull(v['link'], 2048)
   );
@@ -583,9 +595,12 @@ export const FIELDS = Object.freeze({
   [MSG.FRAME_LAYOUT]: { sessionId, op: frameOp, x: layoutNum, y: layoutNum },
   [MSG.JOB_KICK]: { videoId: (v) => v === null || isVideoId(v) },
   [MSG.JOB_HIDE]: {},
+  [MSG.FOLDER_SAVE]: { videoId: (v) => v === null || isVideoId(v) },
+  [MSG.FOLDER_STATE]: { videoId: isVideoId },
   [MSG.JOB_RETRY]: { videoId, job: isJobType },
-  [MSG.JOB_DELETE]: { videoId },
+  [MSG.JOB_DELETE]: { videoId, origin: isOriginOrNull },
   [MSG.JOB_SEND]: { videoId, cancel: isBool },
+  [MSG.JOB_UNSEND]: { videoId },
   [MSG.REC_BEGIN]: {
     sessionId,
     videoId,
@@ -619,9 +634,11 @@ export const FIELDS = Object.freeze({
   },
   [MSG.KICK]: { videoId: (v) => v === null || isVideoId(v) },
   [MSG.HIDE_CHANGED]: {},
+  [MSG.FOLDER_COPY]: { videoId: (v) => v === null || isVideoId(v) },
   [MSG.RETRY]: { videoId, job: isJobType },
-  [MSG.DELETE_VIDEO]: { videoId },
+  [MSG.DELETE_VIDEO]: { videoId, origin: isOriginOrNull },
   [MSG.SEND]: { videoId, cancel: isBool },
+  [MSG.UNSEND]: { videoId },
   [MSG.RECOVER]: { closedVideoId: (v) => v === null || isVideoId(v) },
   [MSG.PING]: {},
   [MSG.UI_MOUNT]: {
@@ -637,8 +654,15 @@ export const FIELDS = Object.freeze({
     collapsed: (v) => v === null || isBool(v),
   },
   [MSG.UI_UNMOUNT]: { sessionId },
-  [MSG.STEPS_START]: { sessionId, hideEmails: isBool, words: wordList },
+  [MSG.STEPS_START]: {
+    sessionId,
+    hideEmails: isBool,
+    words: wordList,
+    pauses: (v) => Array.isArray(v) && v.every((p) => isRecord(p) && hasExactKeys(p, ['from', 'to']) && isNonNeg(p['from']) && isNonNeg(p['to'])),
+  },
   [MSG.STEPS_STOP]: { sessionId },
+  [MSG.STEPS_PAUSED]: { sessionId, from: isNonNeg, to: isNonNeg },
+  [MSG.STEPS_FLUSH]: { sessionId, stoppedAt: isNonNeg },
   [MSG.STEPS_RECTS]: { sessionId, settled: isBool },
   [MSG.UI_FRAME_HELLO]: { sessionId, frame: frameKind },
   [MSG.UI_FRAME_LAYOUT]: { sessionId, frame: frameKind, op: frameOp, x: layoutNum, y: layoutNum },
@@ -673,6 +697,11 @@ export const ALLOWED_SENDERS = Object.freeze({
   [MSG.JOB_DELETE]: ['review', 'library', 'popup'],
   // "Send link" for a video recorded before a server was connected, and its "Cancel".
   [MSG.JOB_SEND]: ['review', 'library'],
+  // "Remove from server, keep here".
+  [MSG.JOB_UNSEND]: ['review', 'library'],
+  // The owner's folder: go on with the copies that wait (null), or save this one; and "a copy changed".
+  [MSG.FOLDER_SAVE]: ['review', 'library', 'options'],
+  [MSG.FOLDER_STATE]: ['offscreen'],
   [MSG.REC_BEGIN]: ['sw'],
   [MSG.COUNTDOWN_DONE]: ['frame', 'recorder'],
   [MSG.COUNTDOWN_CANCEL]: ['frame', 'recorder'],
@@ -681,9 +710,11 @@ export const ALLOWED_SENDERS = Object.freeze({
   [MSG.STEP_ADD]: ['sw'],
   [MSG.KICK]: ['sw'],
   [MSG.HIDE_CHANGED]: ['sw'],
+  [MSG.FOLDER_COPY]: ['sw'],
   [MSG.RETRY]: ['sw'],
   [MSG.DELETE_VIDEO]: ['sw'],
   [MSG.SEND]: ['sw'],
+  [MSG.UNSEND]: ['sw'],
   [MSG.RECOVER]: ['sw'],
   [MSG.PING]: ['sw'],
   [MSG.UI_MOUNT]: ['sw'],
@@ -691,6 +722,8 @@ export const ALLOWED_SENDERS = Object.freeze({
   [MSG.UI_UNMOUNT]: ['sw'],
   [MSG.STEPS_START]: ['sw'],
   [MSG.STEPS_STOP]: ['sw'],
+  [MSG.STEPS_PAUSED]: ['sw'],
+  [MSG.STEPS_FLUSH]: ['sw'],
   [MSG.STEPS_RECTS]: ['sw'],
   [MSG.UI_FRAME_HELLO]: ['sw'],
   [MSG.UI_FRAME_LAYOUT]: ['sw'],
@@ -763,6 +796,13 @@ export function makeMessage(target, type, fields = {}) {
     throw new ShuttleError(ERR.E_BAD_MESSAGE, `Unknown message "${type}" for ${target}.`);
   }
   return { ...fields, v: PROTOCOL_VERSION, target, type };
+}
+
+/** @param {unknown} v @returns {boolean} A web origin exactly as `URL.origin` writes it, or null. */
+function isOriginOrNull(v) {
+  if (v === null) return true;
+  const url = typeof v === 'string' && v.length <= 2048 ? parseUrl(v) : null;
+  return url !== null && (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === v;
 }
 
 /**

@@ -55,6 +55,9 @@ import { hostOf } from './urls.js';
  * @property {string} id
  * @property {string} title
  * @property {string} goal
+ * @property {{ type: 'bug', expected?: string|null, actual?: string|null }|null} [report] The
+ *   recording is a bug report: what the author expected and what happened instead (1 to 1000
+ *   characters each). A missing key means a guide.
  * @property {'video'|'steps'} kind
  * @property {string} createdAt
  * @property {{ app: 'Shuttle', version: string, browser: string }} recordedWith
@@ -74,11 +77,14 @@ const SELECTOR_KINDS = Object.freeze(['role', 'testid', 'label', 'id', 'text', '
 const MAX_STEPS = 300;
 const MAX_SECTION = 80;
 const MAX_NOTE = 500;
+/** The longest "What I expected" and "What happened instead". */
+export const MAX_REPORT_TEXT = 1000;
 const SIGN_IN = /log ?in|sign ?in|auth/i;
 
 /** Field order of every object in pattern.json (pattern-format 1 and 5.1). */
 const ORDER = Object.freeze({
-  pattern: ['schema', 'schemaVersion', 'id', 'title', 'goal', 'kind', 'createdAt', 'recordedWith', 'video', 'startUrl', 'origins', 'viewport', 'preconditions', 'expectedResult', 'hiddenValues', 'steps'],
+  pattern: ['schema', 'schemaVersion', 'id', 'title', 'goal', 'report', 'kind', 'createdAt', 'recordedWith', 'video', 'startUrl', 'origins', 'viewport', 'preconditions', 'expectedResult', 'hiddenValues', 'steps'],
+  report: ['type', 'expected', 'actual'],
   recordedWith: ['app', 'version', 'browser'],
   video: ['link', 'durationMs'],
   viewport: ['width', 'height', 'devicePixelRatio'],
@@ -128,6 +134,7 @@ function orderPage(page) {
  */
 function orderPattern(p) {
   const out = ordered(p, ORDER.pattern);
+  if ('report' in out) out.report = ordered(p.report, ORDER.report);
   out.recordedWith = ordered(p.recordedWith, ORDER.recordedWith);
   out.video = p.video === null ? null : ordered(p.video, ORDER.video);
   out.viewport = ordered(p.viewport, ORDER.viewport);
@@ -472,14 +479,51 @@ function sectionOf(v) {
 }
 
 /**
- * @param {unknown} v A note as stored.
- * @returns {string|null} The note with control characters removed (line breaks stay), at most 500
+ * @param {unknown} v A note (or another text with line breaks) as stored.
+ * @param {number} [max]
+ * @returns {string|null} The note with control characters removed (line breaks stay), at most `max`
  *   characters, or null when empty.
  */
-function noteOf(v) {
+function noteOf(v, max = MAX_NOTE) {
   if (typeof v !== 'string') return null;
-  const note = truncate(stripControl(v).trim(), MAX_NOTE);
+  const note = truncate(stripControl(v).trim(), max);
   return note === '' ? null : note;
+}
+
+/**
+ * @param {{ bugReport?: { on: boolean }|null }} video
+ * @returns {boolean} True when the author marked the recording as a bug report. It then has a
+ *   Pattern also when it has no steps.
+ */
+export function isBugReport(video) {
+  return video.bugReport?.on === true;
+}
+
+/**
+ * What the author wrote about the whole recording besides its goal, for "did it change since it was
+ * sent" (publish job). Empty for a recording that has neither.
+ * @param {{ bugReport?: { on: boolean, expected: string, actual: string }|null, doneWhen?: string }} video
+ * @returns {unknown[]}
+ */
+export function authorTexts(video) {
+  if (video.bugReport?.on) return ['bug', video.bugReport.expected, video.bugReport.actual];
+  return video.doneWhen ? ['done', video.doneWhen] : [];
+}
+
+/**
+ * The Pattern's `report`, with private values hidden like a note's.
+ * @param {{ expected: string, actual: string }} r As typed.
+ * @param {{ hideEmails?: boolean, words?: string[] }} [redaction]
+ * @returns {NonNullable<Pattern['report']>}
+ */
+function reportOf(r, redaction) {
+  /** @type {NonNullable<Pattern['report']>} */
+  const out = { type: 'bug' };
+  for (const field of /** @type {const} */ (['expected', 'actual'])) {
+    const text = noteOf(r[field], MAX_REPORT_TEXT);
+    if (text !== null) out[field] = truncate(hidePrivateText(text, redaction), MAX_REPORT_TEXT);
+  }
+  return out;
 }
 
 /**
@@ -520,7 +564,8 @@ function sectionsOf(all, kept) {
  * `instruction` is written unless the author edited it, secret query values are removed from
  * addresses again, and a hidden value is never kept.
  * @param {{ video: { id: string, kind: 'video'|'steps', durationMs: number, edits?: Edits,
- *   viewport?: { width: number, height: number, devicePixelRatio: number }|null },
+ *   viewport?: { width: number, height: number, devicePixelRatio: number }|null, doneWhen?: string,
+ *   bugReport?: { on: boolean, expected: string, actual: string }|null },
  *   steps: Record<string, any>[], title: string, createdAt: string, appVersion: string,
  *   browser: string, link?: string|null, durationMs: number, goal?: string,
  *   transcript?: Transcript|null, redaction?: { hideEmails?: boolean, words?: string[] } }} input
@@ -529,7 +574,9 @@ function sectionsOf(all, kept) {
  *   video; each step gets the narration around it as `said` (`attachNarration`), hidden the way
  *   a typed value is with the user's `redaction` settings. A step's `section` and `note` are the
  *   author's and are hidden the same way (the stored text stays as typed); the three keys are
- *   left out when empty.
+ *   left out when empty. So are `video.doneWhen` (it replaces the automatic `expectedResult`) and the
+ *   two texts of `video.bugReport`, which make `report`. A bug report has an empty `expectedResult`:
+ *   where the steps end is the bug, not the result to reach.
  * @returns {Pattern}
  */
 export function buildPattern({ video, steps, title, createdAt, appVersion, browser, link = null, durationMs, goal, transcript = null, redaction }) {
@@ -599,12 +646,15 @@ export function buildPattern({ video, steps, title, createdAt, appVersion, brows
       field: s.target?.name || s.target?.label || s.target?.placeholder || 'field',
     }));
 
+  const doneWhen = cleanLine(video.doneWhen, 300);
+  const report = video.bugReport?.on ? reportOf(video.bugReport, redaction) : null;
   return {
     schema: 'shuttle.pattern',
     schemaVersion: 1,
     id: video.id,
     title: cleanTitle,
     goal: truncate(cleanLine(goal ?? '', 300) || cleanTitle, 300),
+    ...(report ? { report } : {}),
     kind: video.kind,
     createdAt,
     recordedWith: { app: 'Shuttle', version: appVersion, browser },
@@ -613,7 +663,7 @@ export function buildPattern({ video, steps, title, createdAt, appVersion, brows
     origins: originsOf(built),
     viewport: vp,
     preconditions: autoPreconditions(built),
-    expectedResult: autoExpectedResult(built),
+    expectedResult: report ? '' : doneWhen !== '' ? truncate(hidePrivateText(doneWhen, redaction), 300) : autoExpectedResult(built),
     hiddenValues,
     steps: built,
   };
@@ -783,6 +833,20 @@ export function validatePattern(obj) {
   if (typeof obj['id'] !== 'string' || !/^v_[A-Za-z0-9_-]{1,64}$/.test(obj['id'])) errors.push('id must be "v_" and base64url characters');
   if (!isStr(obj['title'], 1, 120)) errors.push('title must be 1 to 120 characters');
   if (!isStr(obj['goal'], 0, 300)) errors.push('goal must be at most 300 characters');
+  // Optional: a missing key is the same as null. A type this version does not know is not an error.
+  const report = obj['report'];
+  if (report !== undefined && report !== null) {
+    if (!isObj(report) || !isStr(report['type'], 1, 40)) errors.push('report must be null or { type: "bug", expected, actual }');
+    else {
+      for (const field of ['expected', 'actual']) {
+        const text = report[field];
+        if (text === undefined || text === null) continue;
+        if (typeof text !== 'string' || text.length < 1 || Array.from(text).length > MAX_REPORT_TEXT) {
+          errors.push(`report.${field} must be null or 1 to ${MAX_REPORT_TEXT} characters`);
+        }
+      }
+    }
+  }
   if (obj['kind'] !== 'video' && obj['kind'] !== 'steps') errors.push('kind must be "video" or "steps"');
   if (typeof obj['createdAt'] !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(obj['createdAt']) || Number.isNaN(Date.parse(obj['createdAt']))) {
     errors.push('createdAt must be an ISO 8601 UTC time');

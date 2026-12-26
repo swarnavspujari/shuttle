@@ -242,6 +242,17 @@ export function removeCut(e, index) {
 }
 
 /**
+ * True when `final.*` shows the newest edits. Without edits that is the tidied file, version 0,
+ * whatever `editsVersion` counted up to (a trim that was undone).
+ * @param {{ edits: Edits, editsVersion: number, finalEditsVersion: number }} video
+ * @returns {boolean}
+ */
+export function finalIsCurrent(video) {
+  if (video.finalEditsVersion < 0) return false;
+  return video.finalEditsVersion === video.editsVersion || (video.finalEditsVersion === 0 && !hasChanges(video.edits));
+}
+
+/**
  * Undo history. Immutable: every function returns a new history.
  * @typedef {{ past: Edits[], present: Edits, future: Edits[] }} History
  */

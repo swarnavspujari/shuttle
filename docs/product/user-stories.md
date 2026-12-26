@@ -317,8 +317,8 @@ Edge and error states:
 - Trims that remove everything: the end handle cannot pass the start handle minus 1 s (minimum 1 s
   of video).
 - No server: "Changes are saved on this computer." The saved file (S-07) is the trimmed one.
-- Server-only video (original on another computer): Timeline hidden, "Trimming needs the original
-  file, which is on another computer."
+- Server-only video (original not on this computer): Timeline hidden, "Trimming needs the original
+  file, which isn't on this computer."
 - Viewer opens the link while a cut is being applied: "This video is almost ready".
 
 Acceptance criteria:
@@ -730,7 +730,7 @@ Happy path:
 
 Edge and error states:
 - Server unreachable: "Can't reach your server. Showing videos on this computer."
-- Server-only videos (made on another computer): meta "On your server only"; "Open" goes to the
+- Server-only videos (made on another computer, or before Shuttle was reinstalled): meta "On your server only"; "Open" goes to the
   review page in server-only mode.
 - Delete when the server is unreachable: the local copy is deleted, the server delete is queued; card
   shows "Deleting from your server…" until done.

@@ -96,6 +96,7 @@ import * as clipboardModule from '../ui/clipboard.js';
  *   the Pattern in order (position i is step i + 1 and its picture).
  * @property {(video: VideoRecord, steps: StepRecord[]) => StepRecord[]} keptSteps The steps outside the trimmed and cut parts.
  * @property {(video: VideoRecord, step: StepRecord) => string|null} pictureOf The step's picture, unless its moment was cut.
+ * @property {(video: VideoRecord) => boolean} isBugReport The recording has a Pattern also without steps.
  * @property {(step: StepRecord, edits: Edits, durationMs: number) => number|null} stepVideoMs A kept step's time in the edited video.
  */
 /**
@@ -163,7 +164,7 @@ export const aiText = aiTextModule;
 export const instructions = instructionsModule;
 /** @type {{ peaksToPath: (peaks: Float32Array, width: number, height: number) => string }} */
 export const waveform = waveformModule;
-/** @type {{ sendState: typeof sendStateModule.sendState, sendProblem: typeof sendStateModule.sendProblem, linkReady: typeof sendStateModule.linkReady }} */
+/** @type {{ sendState: typeof sendStateModule.sendState, sendProblem: typeof sendStateModule.sendProblem, linkReady: typeof sendStateModule.linkReady, removalState: typeof sendStateModule.removalState, removalText: typeof sendStateModule.removalText, hasUnsent: typeof sendStateModule.hasUnsent }} */
 export const sending = sendStateModule;
 /** @type {{ getApi: () => Promise<Api|null> }} */
 export const net = apiModule;

@@ -36,7 +36,7 @@ test('screen recording window: corner and size are words with the same accessibl
     await saveSettings({ source: 'screen', cameraOn: true, micOn: false, countdown: false, screenBubble: { corner: 'bottom-left', size: 'M' } });
   });
   const opened = context.waitForEvent('page', { predicate: (p) => p.url().includes('src/recorder/recorder.html') });
-  const options = { kind: 'video', source: 'screen', camera: true, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: false };
+  const options = { kind: 'video', source: 'screen', camera: true, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: false, keepHere: false };
   await ask(popup, 'sw', 'sw/open-recorder', { options });
   const win = await opened;
   const rec = /** @type {Record<string, any>} */ (await waitForRec(popup, (r) => r?.state === 'recording', 'recording', 15_000));
@@ -72,7 +72,7 @@ test('camera only window: Enter on the countdown starts the recording at once (U
     await saveSettings({ source: 'camera', cameraOn: true, micOn: false, countdown: true });
   });
   const opened = context.waitForEvent('page', { predicate: (p) => p.url().includes('src/recorder/recorder.html?source=camera') });
-  const options = { kind: 'video', source: 'camera', camera: true, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: true };
+  const options = { kind: 'video', source: 'camera', camera: true, cameraDeviceId: null, mic: false, micDeviceId: null, tabAudio: false, captureSteps: false, quality: 'standard', countdown: true, keepHere: false };
   await ask(popup, 'sw', 'sw/open-recorder', { options });
   const win = await opened;
   const counting = /** @type {Record<string, any>} */ (await waitForRec(popup, (r) => r?.state === 'countdown', 'countdown'));

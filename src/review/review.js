@@ -17,7 +17,9 @@ import { getProgress, onProgress } from '../shared/state.js';
 import { db, edits, net, opfs, sending, time, transcripts, ui } from './deps.js';
 import { finalIsCurrent, saveCaptions, savePatternFolder, saveVideoFile, videoExtension } from './files.js';
 import { mountReplayTools } from './check-panel.js';
+import { followCopies } from './folder-ui.js';
 import { openLinkSheet, storeRemote } from './link-sheet.js';
+import { removeFromServer, retryRemoval } from './remove-remote.js';
 import { createPlayer } from './player.js';
 import { historyPush, historyRedo, historyStart, historyUndo } from './pure.js';
 import { createServedCopy } from './served-copy.js';
@@ -98,16 +100,23 @@ function renderServerOnly(info) {
   document.title = `${info.title} - Shuttle`;
   const titleEl = h('h1', { class: 'rv-title-static n-subtitle' }, info.title);
   const settingsBtn = button({ label: 'Link settings', icon: 'settings' });
-  settingsBtn.addEventListener('click', () => void openLinkSheet({ video: null, info, returnFocus: settingsBtn, onSetup: openSetup }));
-  const link = safeLink(info.link);
-  const copy = button({ label: 'Copy link', icon: 'link', variant: 'primary', onClick: () => void copyLink(link, copy) });
-  copy.disabled = !link;
+  settingsBtn.addEventListener('click', () => void openLinkSheet({
+    video: null, info, origin: serverOrigin, returnFocus: settingsBtn, onSetup: openSetup,
+    // The link can be a new one now, or off.
+    onChange: (fresh) => {
+      info = fresh;
+      copy.disabled = !link();
+    },
+  }));
+  const link = () => (info.revoked ? null : safeLink(info.link));
+  const copy = button({ label: 'Copy link', icon: 'link', variant: 'primary', onClick: () => void copyLink(link(), copy) });
+  copy.disabled = !link();
   root.replaceChildren(
     appbarShell(h('div', { class: 'rv-appbar-title' }, titleEl), copy, settingsBtn),
     h(
       'main',
       { class: 'rv-main rv-main-single' },
-      notice({ tone: 'info', text: 'Trimming needs the original file, which is on another computer.' }),
+      notice({ tone: 'info', text: 'Trimming needs the original file, which isn\'t on this computer.' }),
       h(
         'div',
         { class: 'n-card n-card-pad rv-server-only' },
@@ -188,6 +197,12 @@ async function copyLink(link, btn) {
  */
 async function renderReview(initial, hasServer, copyOnStop) {
   let video = initial;
+  /** The connected server when it is the one this link is on: another one gets nothing of the video. */
+  const linkApi = async () => {
+    const api = await net.getApi();
+    const origin = video.remote?.origin;
+    return api && origin && origin !== api.origin ? null : api;
+  };
   const isVideo = video.kind === 'video';
   // A steps capture with narration has a transcript but no video to seek in.
   const narrated = !isVideo && video.transcript.wanted;
@@ -200,6 +215,11 @@ async function renderReview(initial, hasServer, copyOnStop) {
   let jobs = await db.listJobs(videoId);
   const sendInfo = () => sending.sendState({ hasServer, recording: video.state === 'recording', failed: video.state === 'failed', hasRemote: !!video.remote, ready: sending.linkReady(video, jobs), jobs });
   let lastSend = sendInfo().state;
+  /** The copy in the owner's folder. */
+  const copies = await followCopies(() => {
+    renderStatus();
+    renderNotices();
+  });
 
   // Edits and their history --------------------------------------------------------------------------
   let history = historyStart(isVideo ? edits.normalizeEdits(video.edits, d) : video.edits, UNDO_LIMIT);
@@ -212,7 +232,8 @@ async function renderReview(initial, hasServer, copyOnStop) {
   // The link stops playing the untrimmed copy at the first trim, and says so once (T-15).
   /** @type {HTMLElement|null} */
   let cutNotice = null;
-  const servedCopy = createServedCopy({ videoId, db, getApi: net.getApi, hasChanges: edits.hasChanges });
+  const newServedCopy = () => createServedCopy({ videoId, db, getApi: linkApi, hasChanges: edits.hasChanges });
+  let servedCopy = newServedCopy();
   const followServedCopy = (/** @type {Edits} */ e) =>
     void servedCopy.update(e).then((result) => {
       if (result === 'removed') {
@@ -242,7 +263,14 @@ async function renderReview(initial, hasServer, copyOnStop) {
       spellcheck: 'false',
     })
   );
-  titleInput.value = video.title;
+  /** The title as last put in the field: only what the owner changed is saved. */
+  let titleShown = '';
+  const showTitle = () => {
+    titleShown = video.title;
+    titleInput.value = video.title;
+    document.title = `${video.title || 'Review'} - Shuttle`;
+  };
+  showTitle();
   const statusLine = h('p', { class: 'rv-status n-caption' });
   const copyBtn = button({ label: 'Copy link', icon: 'link', variant: 'primary', onClick: () => void onCopyLink() });
   withTooltip(copyBtn, 'Copy link');
@@ -253,6 +281,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
       returnFocus: settingsBtn,
       onSetup: openSetup,
       onChange: () => void reload(),
+      onRemove: sendInfo().cancellable ? undefined : () => void onRemoveRemote(),
     }),
   );
   // "Send link": a video recorded before the server was connected has no link yet.
@@ -281,8 +310,9 @@ async function renderReview(initial, hasServer, copyOnStop) {
   // Title ----------------------------------------------------------------------------------------------
   const saveTitle = async () => {
     const next = titleInput.value.trim().slice(0, 120);
-    if (!next) {
-      titleInput.value = video.title;
+    // Not changed here: the stored one can be another by now (an automatic title gets hidden).
+    if (!next || titleInput.value === titleShown) {
+      showTitle();
       return;
     }
     if (next === video.title) return;
@@ -292,10 +322,11 @@ async function renderReview(initial, hasServer, copyOnStop) {
       titleEdited: true,
       patternVersion: rec.patternVersion + 1,
     }));
+    titleShown = next;
     document.title = `${next} - Shuttle`;
     announce('Title saved');
     kick();
-    const api = await net.getApi();
+    const api = await linkApi();
     if (api && video.remote) {
       await api.updateVideo(videoId, { title: next }).catch(async (e) => {
         if (e?.code === ERR.E_SERVER_UNREACHABLE) await db.queuePatch(videoId, { title: next });
@@ -308,7 +339,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
       titleInput.blur();
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      titleInput.value = video.title;
+      showTitle();
       titleInput.blur();
     }
   });
@@ -353,6 +384,16 @@ async function renderReview(initial, hasServer, copyOnStop) {
     ui.showToast('Sending stopped. The video is still on this computer.');
     sendBtn.focus();
   };
+  const onRemoveRemote = async () => {
+    if (!(await removeFromServer(videoId))) return;
+    setAsked(false);
+    // What this page knew about the served copy was about the old link.
+    servedCopy = newServedCopy();
+    cutNotice = null;
+    await reload();
+    renderSave();
+    sendBtn.focus();
+  };
   /** After a change: when the send this page asked for is done, the link goes on the clipboard. */
   const followSend = async () => {
     const now = sendInfo().state;
@@ -381,7 +422,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
       danger: true,
     });
     if (!yes) return;
-    const ok = await send(TARGET.SW, MSG.JOB_DELETE, { videoId }).then(() => true, () => false);
+    const ok = await send(TARGET.SW, MSG.JOB_DELETE, { videoId, origin: null }).then(() => true, () => false);
     if (!ok) {
       ui.showToast('Something went wrong. Try again.');
       return;
@@ -418,6 +459,10 @@ async function renderReview(initial, hasServer, copyOnStop) {
       list.push(notice({ tone: 'warn', text: 'Your microphone was disconnected, so the rest of this recording has no narration.' }));
     }
     if (cutNotice) list.push(cutNotice);
+    if (sending.removalState(jobs) === 'waiting' && !video.remote) {
+      list.push(notice({ tone: 'warn', text: sending.removalText(jobs, serverOrigin), action: { label: 'Try again', onClick: () => void retryRemoval(videoId) } }));
+    }
+    list.push(...copies.notices(videoId));
     const sendNow = sendInfo();
     if (sendNow.state === 'waiting' || sendNow.state === 'failed') {
       const problem = sending.sendProblem(sendNow.code);
@@ -456,6 +501,8 @@ async function renderReview(initial, hasServer, copyOnStop) {
     else if (bytes && bytes.totalBytes > 0) {
       send = `Sending to your server… ${Math.floor((bytes.sentBytes / bytes.totalBytes) * 100)}%`;
     } else if (sendNow.state === 'sending') send = 'Sending to your server…';
+    else if (!r && !sendNow.cancellable && sending.removalState(jobs) !== 'none') send = 'Kept on this computer. Removing from your server…';
+    else if (sendNow.state === 'send' && video.keepHere) send = 'Kept on this computer';
     else if (sendNow.state === 'send' || sendNow.state === 'failed') send = 'Not sent';
     else if (sendNow.state === 'waiting' || (hasServer && (progress?.server === 'offline' || progress?.server === 'auth'))) {
       send = h('span', { class: 'rv-status-part' }, icon('cloud-off'), 'Waiting for your server…');
@@ -464,6 +511,8 @@ async function renderReview(initial, hasServer, copyOnStop) {
       if (parts.length) parts.push(sep());
       parts.push(send);
     }
+    const copy = copies.badge(videoId);
+    if (copy) parts.push(...(parts.length ? [sep()] : []), copy);
     statusLine.replaceChildren(...parts);
     statusLine.hidden = parts.length === 0;
 
@@ -489,14 +538,15 @@ async function renderReview(initial, hasServer, copyOnStop) {
       const ready = finalIsCurrent(video);
       items.push({
         label: ready ? `Video (.${ext})` : `Video (.${ext}) · Preparing your video…`,
-        icon: 'download',
+        icon: 'video',
         disabled: !ready,
         onSelect: () => void saveVideoFile(video),
       });
     }
-    if (stepsTab.count() > 0) items.push({ label: 'Pattern (folder)', icon: 'folder', onSelect: () => void savePatternFolder(video, editedTranscript()) });
+    if (stepsTab.hasPattern()) items.push({ label: 'Pattern (folder)', icon: 'folder', onSelect: () => void savePatternFolder(video, editedTranscript()) });
     const t = editedTranscript();
     if (t && t.cues.length > 0) items.push({ label: 'Captions (.vtt)', icon: 'captions', onSelect: () => void saveCaptions(video, t) });
+    if (copies.folderName() && video.state !== 'failed') items.push({ label: 'Save to your folder', icon: 'folder', onSelect: () => void copies.save(videoId) });
     ui.openMenu(saveBtn, items);
   };
 
@@ -519,6 +569,8 @@ async function renderReview(initial, hasServer, copyOnStop) {
     // Recorded before the server was connected: the transcript is written when it is sent.
     if (!video.transcript.wanted && !t && !video.remote) return { ...base, state: 'not-sent' };
     if (!video.transcript.wanted && !t) return { ...base, state: 'no-sound' };
+    // Taken off the server before the transcript was done: the rest is written if it is sent again.
+    if (video.keepHere && st !== 'done') return { ...base, state: t && t.cues.length > 0 ? 'done' : 'not-sent' };
     if (st === 'limit') return { ...base, state: 'limit', retryAt: base.retryAt ?? time.nextUtcMidnight(Date.now()) };
     if (st === 'failed') return { ...base, state: 'failed' };
     if (st === 'running') return { ...base, state: 'writing' };
@@ -543,12 +595,17 @@ async function renderReview(initial, hasServer, copyOnStop) {
     : null;
 
   const bigShot = h('div', { class: 'rv-bigshot n-step-shot' });
+  // Typed or chosen on the Steps tab and not asked for yet: the page can go away before the save is
+  // done. The request goes first then; it reads the stored video after the save that has started.
+  let typed = false;
+  const catchUp = () => void send(TARGET.SW, MSG.JOB_KICK, { videoId: null }).catch(() => undefined);
   const stepsTab = createStepsTab({
     video: () => video,
     transcript: editedTranscript,
     seek: isVideo ? (ms) => player?.seekOriginal(ms) : null,
-    onChanged: async () => {
-      video = await db.updateVideo(videoId, (rec) => ({ ...rec, patternVersion: rec.patternVersion + 1 }));
+    onChanged: async (saved) => {
+      video = saved ?? (await db.updateVideo(videoId, (rec) => ({ ...rec, patternVersion: rec.patternVersion + 1 })));
+      typed = false;
       kick();
     },
     onExpandedShot: isVideo
@@ -558,6 +615,12 @@ async function renderReview(initial, hasServer, copyOnStop) {
       stepsCount.textContent = String(n);
     },
   });
+
+  for (const type of ['input', 'click']) stepsTab.el.addEventListener(type, () => (typed = true), true);
+  window.addEventListener('pagehide', () => {
+    if (typed) catchUp();
+  });
+  if (sending.hasUnsent(video)) catchUp();
 
   const applyEdits = (/** @type {Edits} */ e) => {
     player?.setEdits(e);
@@ -572,7 +635,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
   const renderCurrent = () =>
     video.finalEditsVersion === video.editsVersion || (!edits.hasChanges(video.edits) && video.finalEditsVersion <= 0);
   const statusText = () => {
-    if (!hasServer) return 'Changes are saved on this computer.';
+    if (!hasServer || video.keepHere) return 'Changes are saved on this computer.';
     if (saveState === 'waiting' || saveState === 'saving') return 'Saving your changes…';
     if (saveStuck || progress?.edit === 'failed') return '';
     const changed = edits.hasChanges(history.present);
@@ -794,6 +857,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
     const [fresh, list] = await Promise.all([db.getVideo(videoId), db.listJobs(videoId)]);
     if (fresh) video = fresh;
     jobs = list;
+    if (titleInput.value === titleShown && document.activeElement !== titleInput) showTitle();
     // Playing an original Chrome cannot seek in (H.264 in WebM): switch to its tidied copy once
     // there is one. Playing the tidied copy when a render replaced it: switch to the copy kept for
     // seeking (or the original).
@@ -925,7 +989,7 @@ async function renderReview(initial, hasServer, copyOnStop) {
 
   // Keep the server's view (views, link state) fresh in the status line.
   if (hasServer && video.remote) {
-    void net.getApi().then(async (api) => {
+    void linkApi().then(async (api) => {
       const info = await api?.getVideo(videoId).catch(() => null);
       if (info) {
         const fresh = await storeRemote(videoId, info);

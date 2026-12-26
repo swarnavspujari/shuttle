@@ -96,7 +96,7 @@ async function runSop(kind, browserArgs) {
     const options =
       kind === 'video'
         ? tabOptions({ quality: 'high', captureSteps: false })
-        : { kind: 'steps', source: null, camera: false, cameraDeviceId: null, mic: true, micDeviceId: null, tabAudio: false, captureSteps: true, quality: 'high', countdown: false };
+        : { kind: 'steps', source: null, camera: false, cameraDeviceId: null, mic: true, micDeviceId: null, tabAudio: false, captureSteps: true, quality: 'high', countdown: false, keepHere: false };
     const { sessionId, videoId } = await ask(popup, 'sw', 'sw/rec-start', { options, tabId, streamId: null });
     await waitForRec(popup, (r) => r?.state === 'recording', 'recording');
     if (kind === 'steps') expect((await waitForRec(popup, (r) => r?.state === 'recording', 'recording'))?.micOn).toBe(true);

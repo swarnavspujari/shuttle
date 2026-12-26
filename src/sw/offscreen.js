@@ -6,11 +6,13 @@
  */
 
 import { hasChanges } from '../lib/edits.js';
+import { hasUnsent } from '../lib/send-state.js';
 import { PATHS } from '../shared/constants.js';
 import { ERR, MSG, ShuttleError, TARGET } from '../shared/protocol.js';
 import { send } from '../shared/messaging.js';
 import { REC_KEY } from '../shared/state.js';
 import * as db from '../store/db.js';
+import { hasOpenCopies } from '../store/folder-db.js';
 
 const REASONS = /** @type {chrome.offscreen.Reason[]} */ (['USER_MEDIA', 'DISPLAY_MEDIA', 'AUDIO_PLAYBACK', 'BLOBS']);
 
@@ -27,6 +29,8 @@ export async function hasOffscreen() {
 
 /** Creates the offscreen document unless it exists. @returns {Promise<void>} */
 export async function ensureOffscreen() {
+  // It exists before it can answer: wait for the one that is loading.
+  if (creating) return creating;
   if (await hasOffscreen()) return;
   if (!creating) {
     creating = chrome.offscreen
@@ -59,11 +63,13 @@ export async function closeIfIdle() {
 }
 
 /**
- * Passes a job request of a page (`sw/kick`, `sw/retry`, `sw/delete-video`, `sw/send`) to the
+ * Passes a job request of a page (`sw/kick`, `sw/retry`, `sw/delete-video`, `sw/send`,
+ * `sw/remove-from-server`) to the
  * offscreen document. The document closes after a minute with nothing to do, so it is opened
  * first; when it closed between the check and the message (nobody answered), it is opened again and
- * the request is sent once more. Each request may run twice: all four are safe to repeat.
- * @param {string} type The offscreen message: MSG.KICK, MSG.RETRY, MSG.DELETE_VIDEO or MSG.SEND.
+ * the request is sent once more. Each request may run twice: all are safe to repeat.
+ * @param {string} type The offscreen message: MSG.KICK, MSG.RETRY, MSG.DELETE_VIDEO, MSG.SEND
+ *   or MSG.UNSEND.
  * @param {Record<string, unknown>} fields
  * @returns {Promise<Record<string, unknown>>}
  */
@@ -95,10 +101,8 @@ export function hasStoredWork(videos, jobs) {
     const renderFailed = jobs.some((j) => j.videoId === v.id && j.type === 'render' && j.state === 'failed');
     const edits =
       v.kind === 'video' && v.editsVersion !== v.finalEditsVersion && (hasChanges(v.edits) || v.finalEditsVersion > 0) && !renderFailed;
-    const remote = /** @type {any} */ (v.remote);
     // A link that is off gets nothing by itself.
-    const unsent = remote !== null && remote !== undefined && !remote.revoked && (v.sentPatternVersion !== v.patternVersion || remote.sentTitle !== v.title);
-    return edits || unsent;
+    return edits || hasUnsent(v);
   });
 }
 
@@ -137,7 +141,7 @@ export async function recoverNow(closedVideoId) {
   }
   const videos = await db.listVideos();
   const cutShort = videos.some((v) => v.state === 'recording');
-  const open = hasStoredWork(videos, await db.listJobs());
+  const open = hasStoredWork(videos, await db.listJobs()) || (await hasOpenCopies().catch(() => false));
   if (!cutShort && !open) return [];
   await ensureOffscreen();
   if (!cutShort) return [];

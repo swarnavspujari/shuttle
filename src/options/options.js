@@ -14,6 +14,7 @@ import { icon } from '../ui/icon.js';
 import { confirmDialog } from '../ui/dialog.js';
 import { announce, mountLiveRegions } from '../ui/live.js';
 import { getApi } from '../net/api.js';
+import { folderRows } from './folder-group.js';
 import { hostOf } from '../ui/urls.js';
 import {
   RETENTION_CHOICES,
@@ -277,6 +278,7 @@ async function build() {
     },
   });
 
+  const copyRows = await folderRows({ toggleRow, onSaved: flashSaved });
   const used = estimate?.usage ?? 0;
   const root = h(
     'main',
@@ -329,6 +331,7 @@ async function build() {
         control: h('button', { type: 'button', class: 'n-btn', onclick: () => void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }) }, 'Change shortcuts'),
       }),
     ]),
+    group('Your copies', copyRows),
     group('Storage', [
       row({
         label: `Videos on this computer use ${formatBytes(used)}.`,

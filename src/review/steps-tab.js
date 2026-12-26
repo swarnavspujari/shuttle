@@ -6,8 +6,9 @@
  */
 
 import { stripControl } from '../lib/text.js';
-import { db, instructions, opfs, patterns, time, transcripts, ui } from './deps.js';
-import { aiStepCount, copiedForAiText, loadRedaction, redactionSettings, savePatternFolder, textForAi } from './files.js';
+import { db, instructions, opfs, patterns, time, ui } from './deps.js';
+import { createDetails, privateWarning } from './details.js';
+import { aiStepCount, buildPatternFor, copiedForAiText, loadRedaction, savePatternFolder, textForAi } from './files.js';
 import { blurAreas, openHideDialog } from './hide-dialog.js';
 import { openLightbox } from './lightbox.js';
 import { hostOf, moveItem, shortUrl } from './pure.js';
@@ -29,7 +30,8 @@ const NOTE_COUNTER_FROM = 450;
  * @property {() => VideoRecord} video
  * @property {() => Transcript|null} transcript In edited time.
  * @property {((originalMs: number) => void)|null} seek Null for steps-only videos.
- * @property {() => Promise<void>} onChanged After a stored change: bump the Pattern and kick.
+ * @property {(saved?: VideoRecord|null) => Promise<void>} onChanged After a stored change: bump the
+ *   Pattern (unless `saved`, the record as it was just stored, has it) and kick.
  * @property {(shot: { url: string, alt: string }|null) => void} [onExpandedShot] Steps-only.
  * @property {(n: number) => void} onCount
  */
@@ -84,13 +86,14 @@ export function createStepsTab(o) {
     });
   };
 
+  const details = createDetails({ video: o.video, onChanged: o.onChanged, autosave, onKind: () => void render() });
   const headerText = h('p', { class: 'rv-pattern-head n-caption n-muted' }, '');
   const aiBtn = button({ label: 'Copy for AI', icon: 'ai', variant: 'primary', onClick: () => void copyForAi() });
   const saveBtn = button({ label: 'Save Pattern', icon: 'folder', onClick: () => void savePatternFolder(o.video(), o.transcript()) });
   withTooltip(aiBtn, 'Copy for AI');
   const list = h('ol', { class: 'n-steps rv-steps', role: 'list', 'aria-label': 'Steps' });
   const body = h('div', { class: 'rv-steps-body' });
-  const el = h('div', { class: 'rv-steps-tab' }, goalField(o), headerText, h('div', { class: 'rv-pattern-actions' }, aiBtn, saveBtn), body);
+  const el = h('div', { class: 'rv-steps-tab' }, details.el, headerText, h('div', { class: 'rv-pattern-actions' }, aiBtn, saveBtn), body);
 
   const copyForAi = async () => {
     if (aiBtn.getAttribute('aria-disabled') === 'true') return;
@@ -102,7 +105,7 @@ export function createStepsTab(o) {
       ui.showToast("Couldn't copy. Click the page, then try again.");
       return;
     }
-    const message = copiedForAiText(aiStepCount(o.video(), steps), !!transcript && transcript.cues.length > 0);
+    const message = copiedForAiText(aiStepCount(o.video(), steps), !!transcript && transcript.cues.length > 0, patterns.isBugReport(o.video()));
     if (message) ui.showToast(message);
   };
 
@@ -390,26 +393,12 @@ export function createStepsTab(o) {
     );
     area.value = saved;
     const counter = h('p', { class: 'n-hint rv-note-count', id: `${id}-count`, 'aria-live': 'off' });
-    // One polite live region that stays in the page, so a screen reader hears the warning appear.
-    const warning = h('div', { class: 'rv-note-warning', role: 'status', 'aria-live': 'polite' });
+    const warning = privateWarning('note');
     const update = () => {
       const n = Array.from(area.value).length;
       counter.hidden = n < NOTE_COUNTER_FROM;
       counter.textContent = `${n} of ${MAX_NOTE} characters`;
-      // Only a hint: the note is kept either way.
-      const looksPrivate = transcripts.hidePrivateText(area.value, redactionSettings()) !== area.value;
-      warning.replaceChildren(
-        ...(looksPrivate
-          ? [
-              h(
-                'div',
-                { class: 'n-notice n-notice-warn rv-notice' },
-                icon('warning'),
-                h('p', { class: 'rv-notice-text' }, 'This note may have something private in it, such as a password, a code or an email address. It goes into the Pattern with that part hidden, so check it before you share.'),
-              ),
-            ]
-          : []),
-      );
+      warning.update(area.value);
     };
     area.addEventListener('input', update);
     area.addEventListener('blur', () => void saveNote(step.id, area.value));
@@ -425,11 +414,11 @@ export function createStepsTab(o) {
     return h(
       'div',
       { class: 'n-field' },
-      h('label', { class: 'n-label', for: id }, 'Note'),
+      h('label', { class: 'n-label rv-note-label', for: id }, icon('note', { size: 16 }), 'Note'),
       area,
       h('p', { class: 'n-hint', id: `${id}-hint` }, 'A tip or a warning for this step, and why it matters. It shows in the Pattern and in Copy for AI.'),
       counter,
-      warning,
+      warning.el,
     );
   };
 
@@ -522,7 +511,7 @@ export function createStepsTab(o) {
       detail.push(
         h('div', { class: 'n-field' }, h('label', { class: 'n-label', for: fieldId }, 'Instruction'), area),
         noteField(step),
-        ...(hasSection ? [] : [button({ label: 'Add section above', icon: 'plus', variant: 'quiet', size: 'sm', className: 'rv-add-section', onClick: () => void addSection(step.id) })]),
+        ...(hasSection ? [] : [button({ label: 'Add section above', icon: 'flag', variant: 'quiet', size: 'sm', className: 'rv-add-section', onClick: () => void addSection(step.id) })]),
         h('dl', { class: 'rv-step-facts' },
           h('dt', { class: 'n-caption n-muted' }, 'Page'),
           h('dd', { class: 'rv-selectable' }, page),
@@ -636,12 +625,14 @@ export function createStepsTab(o) {
     const n = aiStepCount(o.video(), steps);
     o.onCount(n);
     const hasWords = (o.transcript()?.cues.length ?? 0) > 0;
-    const nothing = n === 0 && !hasWords;
+    const bug = patterns.isBugReport(o.video());
+    const nothing = n === 0 && !hasWords && !bug;
     aiBtn.setAttribute('aria-disabled', String(nothing));
     aiBtn.dataset['tip'] = nothing ? 'Nothing to copy yet.' : 'Copy for AI';
-    saveBtn.hidden = n === 0;
+    saveBtn.hidden = n === 0 && !bug;
+    details.refresh(n === 0 ? '' : buildPatternFor({ ...o.video(), doneWhen: '', bugReport: undefined }, steps).expectedResult);
     const first = /** @type {any} */ (steps[0])?.page?.url ?? '';
-    headerText.textContent = `Pattern: step-by-step guide · ${n} ${n === 1 ? 'step' : 'steps'}${first ? ` · starts at ${hostOf(first)}` : ''}`;
+    headerText.textContent = `${bug ? 'Bug report' : 'Pattern: step-by-step guide'} · ${n} ${n === 1 ? 'step' : 'steps'}${first ? ` · starts at ${hostOf(first)}` : ''}`;
     headerText.hidden = total === 0;
     if (total === 0 && !lastDeleted) {
       o.onExpandedShot?.(null);
@@ -696,54 +687,8 @@ export function createStepsTab(o) {
     refresh: () => void render(),
     /** @returns {number} The number of steps in the Pattern (what the Steps tab badge shows). */
     count: () => aiStepCount(o.video(), steps),
+    /** @returns {boolean} There is a Pattern to save: it has steps, or it is a bug report. */
+    hasPattern: () => aiStepCount(o.video(), steps) > 0 || patterns.isBugReport(o.video()),
     steps: () => steps,
   };
-}
-
-/**
- * The one-line "Goal" at the top of the Steps tab: what the video shows how to do. It is the
- * Pattern's `goal` (pattern.json, pattern.md, Copy for AI); empty means the title. Saved on blur or
- * Enter like the title, then the Pattern is bumped and sent again (`onChanged`).
- * @param {Pick<StepsTabOptions, 'video'|'onChanged'>} o
- * @returns {HTMLElement}
- */
-function goalField(o) {
-  const videoId = o.video().id;
-  const input = /** @type {HTMLInputElement} */ (
-    h('input', {
-      class: 'n-input rv-goal-input',
-      id: 'rv-goal',
-      type: 'text',
-      maxlength: '300',
-      placeholder: 'What does this show how to do?',
-      'aria-describedby': 'rv-goal-hint',
-    })
-  );
-  input.value = o.video().goal ?? '';
-  const save = async () => {
-    const next = input.value.replace(/\s+/g, ' ').trim().slice(0, 300);
-    input.value = next;
-    if (next === (o.video().goal ?? '')) return;
-    await db.updateVideo(videoId, (rec) => ({ ...rec, goal: next }));
-    await o.onChanged();
-    announce('Goal saved');
-  };
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      input.blur();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      input.value = o.video().goal ?? '';
-      input.blur();
-    }
-  });
-  input.addEventListener('blur', () => void save());
-  return h(
-    'div',
-    { class: 'n-field rv-goal' },
-    h('label', { class: 'n-label', for: 'rv-goal' }, 'Goal'),
-    input,
-    h('p', { class: 'n-hint', id: 'rv-goal-hint' }, 'Shown first in the Pattern and in Copy for AI. Leave it empty to use the title.'),
-  );
 }

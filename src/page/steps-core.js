@@ -23,6 +23,8 @@
  * @property {string} sessionId
  * @property {boolean} hideEmails
  * @property {string[]} words
+ * @property {{ from: number, to: number }[]} [pauses] The pauses of the recording so far (epoch ms); one
+ *   that is not over ends now.
  * @property {(event: StepEvent, page: { view: string, ownPage: boolean }) => Promise<boolean>} send
  *   Sends `sw/step-event`. `view`: the page the step was made on (`viewId`). `ownPage`: a picture was
  *   asked for before this step, because it can open another page: only a picture of `view` will do.
@@ -830,6 +832,7 @@ function privateKindOf(el, labels) {
   const info = fieldInfo(el, labels);
   const kind = isPrivateField(info, config.words);
   if (kind !== null) return kind;
+  if (veiled().has(el) && /** @type {HTMLInputElement} */ (el).value !== '') return 'private-field';
   if (el.localName === 'input' || el.localName === 'textarea') {
     const value = /** @type {HTMLInputElement} */ (el).value;
     return classifyValue(value, { hideEmails: config.hideEmails, words: config.words, fieldName: fieldNameOf(info) });
@@ -1849,16 +1852,144 @@ function onKeyDown(e) {
  * come: `change` fires when the field is left, which can be much later. The page and the text are
  * those of the last input: what shows up later belongs to a later moment, which may be cut.
  * `view`: a page that opens another view at Enter takes the field away, and `change` comes only then.
- * @type {WeakMap<Element, { from: number, to: number, url: string, title: string, value: string, view: string }>}
+ * `past`: its texts of the last seconds.
+ * @type {WeakMap<Element, { past: { to: number, value: string }[], from: number, to: number, url: string, title: string, value: string, view: string }>}
  */
 let typing = new WeakMap();
+/** The text of a field when it was entered, or at its last `change`. @type {WeakMap<Element, string>} */
+let textBefore = new WeakMap();
+
+/** @param {Element|null|undefined} el */
+function noteText(el) {
+  if (el && isTextField(el)) textBefore.set(el, /** @type {HTMLInputElement} */ (el).value);
+}
+
+/** @returns {Element|null} The focused element, inside open shadow roots too. */
+function focused() {
+  let el = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return el;
+}
+
+/**
+ * Text fields whose text must not be stored or shown in a picture: part of it was typed during a
+ * pause, or was only half typed at Stop. Shared by the frames of the top page's site (their
+ * isolated worlds reach each other), because the top frame works out the blur for all of them.
+ * @returns {WeakSet<Element>}
+ */
+function veiled() {
+  try {
+    if (window.top?.document) return (/** @type {any} */ (window.top).shuttleVeiled ??= new WeakSet());
+  } catch {
+    // The top page is of another site: it blurs this frame as a whole.
+  }
+  return (/** @type {any} */ (globalThis).shuttleVeiled ??= new WeakSet());
+}
+
+/**
+ * When the text now in a field was typed, across `change` and leaving it; `gone`: when the text it
+ * replaced was typed (undo brings that back). Kept until Stop.
+ * @type {Map<Element, { at: number[], gone: number[] }>}
+ */
+const typedAt = new Map();
+/** The pauses of this recording (epoch ms). @type {{ from: number, to: number }[]} */
+let pauses = [];
+/** The field whose whole text the coming `input` replaces. @type {Element|null} */
+let replacing = null;
+
+/** @param {Element} el @returns {boolean} True when part of its text was typed during a pause. */
+const typedInPause = (el) => (typedAt.get(el)?.at ?? []).some((t) => pauses.some((p) => t >= p.from && t <= p.to));
+
+/** @param {Element} el */
+function veilPaused(el) {
+  if (typedInPause(el)) veiled().add(el);
+  else veiled().delete(el);
+}
+
+/**
+ * A pause is over (before any step is taken again): what was typed during it stays private.
+ * @param {{ from: number, to: number }} pause Epoch ms.
+ */
+export function endPause(pause) {
+  pauses.push(pause);
+  for (const el of typedAt.keys()) veilPaused(el);
+}
+
+/**
+ * Capture starts in a document that was open during a pause: its text may have been typed in it,
+ * unseen, so all of it counts as that (an empty field: what undo may bring back). After Back, Forward
+ * or a reload the browser may have put back what was typed in an earlier document, so there any pause
+ * counts.
+ */
+function notePausedText() {
+  const loadedAt = Math.min(performance.timeOrigin, Date.now() - performance.now());
+  const type = /** @type {PerformanceNavigationTiming|undefined} */ (performance.getEntriesByType('navigation')[0])?.type;
+  const restored = type === 'back_forward' || type === 'reload';
+  const at = pauses.find((p) => restored || p.to >= loadedAt)?.to;
+  if (at === undefined) return;
+  for (const el of deepElements(document)) {
+    if (!isTextField(el)) continue;
+    typedAt.set(el, /** @type {HTMLInputElement} */ (el).value === '' ? { at: [], gone: [at] } : { at: [at], gone: [] });
+    veilPaused(el);
+  }
+}
+
+/** @param {InputEvent} e */
+function onBeforeInput(e) {
+  const el = e.composedPath()[0];
+  replacing = null;
+  if (!active || !e.isTrusted || !(el instanceof Element) || !isTextField(el)) return;
+  const { value, selectionStart, selectionEnd } = /** @type {HTMLInputElement} */ (el);
+  if (value === '' || (!e.isComposing && selectionStart === 0 && selectionEnd === value.length)) replacing = el;
+}
+
+/** How long the texts of a field are kept, to know the one at Stop. */
+const PAST_MS = 3000;
 
 /** @param {Event} e */
 function onInput(e) {
   const el = e.composedPath()[0];
   if (!active || !e.isTrusted || !(el instanceof Element) || !isTextField(el)) return;
   const now = Date.now();
-  typing.set(el, { from: typing.get(el)?.from ?? now, to: now, url: location.href, title: document.title, value: /** @type {HTMLInputElement} */ (el).value, view: viewId() });
+  const value = /** @type {HTMLInputElement} */ (el).value;
+  let { at, gone } = typedAt.get(el) ?? { at: [], gone: [] };
+  if (/^history/.test(/** @type {InputEvent} */ (e).inputType ?? '')) at = [...gone, ...at];
+  else if (replacing === el) [at, gone] = [[], [...gone, ...at]];
+  replacing = null;
+  at.push(now);
+  typedAt.set(el, { at, gone });
+  veilPaused(el);
+  const last = typing.get(el);
+  const past = [...(last?.past ?? []), { to: now, value }];
+  while (past[1] && past[1].to < now - PAST_MS) past.shift();
+  typing.set(el, { past, from: last?.from ?? now, to: now, url: location.href, title: document.title, value, view: viewId() });
+}
+
+/**
+ * Stop, with the field still focused: its typing becomes the step that leaving it would have made.
+ * @param {number} stoppedAt Epoch ms: what was typed later is not in it.
+ * @returns {Promise<void>|null} Settles when the step was handled; null when there is none.
+ */
+export function flushTyping(stoppedAt) {
+  const el = focused();
+  const last = el && typing.get(el);
+  if (!active || !el || !last) return null;
+  const late = last.to > stoppedAt;
+  const value = late ? last.past.findLast((p) => p.to <= stoppedAt)?.value : /** @type {HTMLInputElement} */ (el).value;
+  if (value === undefined || value === textBefore.get(el)) return null;
+  // The field shows more than the step may say: blurred in its picture.
+  if (late || hideUnfinished(value) !== value) veiled().add(el);
+  return emitTyped(el, privateRects(document), value, hideUnfinished);
+}
+
+/**
+ * A text cut off by Stop may end in half an email address or number, which no other rule knows.
+ * @param {string} value
+ * @returns {string}
+ */
+export function hideUnfinished(value) {
+  const out = value.replace(/\d(?:[\s-]*\d){5,}[\s-]*$/, HIDDEN);
+  return config.hideEmails ? out.replace(/\S*@\S*\s*$/, HIDDEN) : out;
 }
 
 /**
@@ -1899,17 +2030,31 @@ function onChange(e) {
     void emit({ action: checked ? 'check' : 'uncheck', target: describeTarget(el), rects });
     return;
   }
-  if (!isTextField(el)) return;
-  const value = /** @type {HTMLInputElement} */ (el).value;
-  const field = isPrivateField(fieldInfo(el), config.words);
+  if (isTextField(el)) void emitTyped(el, rects, /** @type {HTMLInputElement} */ (el).value);
+}
+
+/**
+ * The `type` step of a text field. Text that was in part typed during a pause is hidden.
+ * @param {Element} el
+ * @param {Rect[]} rects
+ * @param {string} value
+ * @param {(value: string) => string} [hideMore] Applied to what the rules leave.
+ * @returns {Promise<void>}
+ */
+function emitTyped(el, rects, value, hideMore = (v) => v) {
+  noteText(el);
+  const paused = value !== '' && typedInPause(el);
+  const field = isPrivateField(fieldInfo(el), config.words) ?? (paused ? 'private-field' : null);
   // Secrets inside a longer value are hidden word by word; at most 80 characters are kept.
   const r = field ? { value: null, kind: field } : redactTyped(value, { ...config, fieldName: fieldNameOf(fieldInfo(el)) });
+  if (r.value !== null) r.value = hideMore(r.value);
+  if (r.value === HIDDEN && value !== HIDDEN) Object.assign(r, { value: null, kind: 'private-field' });
   const last = typing.get(el);
   typing.delete(el);
   // A text the page itself changed since (or that came without an input) is the text of now.
-  const same = last !== undefined && last.value === value;
+  const same = last !== undefined && last.value === value && !paused;
   const typed = { from: last?.from ?? Date.now(), to: same ? last.to : Date.now(), page: same ? pageInfo(last) : pageInfo() };
-  void emit({
+  return emit({
     action: 'type',
     typed,
     // Enter opens another view, or did: only a picture of the view that was typed in will do.
@@ -1930,6 +2075,7 @@ function onFocusIn(e) {
   const first = e.composedPath()[0];
   if (!(first instanceof Element)) return;
   if (inputType(first) === 'password') wasPassword.add(first);
+  noteText(first);
   const root = first.getRootNode();
   if (root instanceof ShadowRoot && !watchedRoots.has(root)) {
     watchedRoots.add(root);
@@ -1975,6 +2121,7 @@ const LISTENERS = /** @type {const} */ ([
   ['pointercancel', onPointerCancel],
   ['click', onClick],
   ['keydown', onKeyDown],
+  ['beforeinput', onBeforeInput],
   ['input', onInput],
   ['change', onChange],
   ['focusin', onFocusIn],
@@ -1992,11 +2139,15 @@ export function startCapture(options) {
   config.words = [...options.words];
   const wasActive = active !== null;
   active = options;
+  // Also at a second start: a page that came back may have missed the end of a pause.
+  for (const pause of options.pauses ?? []) endPause(pause);
   if (wasActive) return;
+  notePausedText();
   for (const [type, fn] of LISTENERS) {
     window.addEventListener(type, /** @type {EventListener} */ (fn), true);
   }
   notePasswords(document);
+  noteText(focused());
   viewId();
   if (window.top === window) topRects();
   typeWatch = new MutationObserver(onMutations);
@@ -2028,6 +2179,11 @@ export function stopCapture() {
   pending = null;
   pendingEnter = null;
   typing = new WeakMap();
+  textBefore = new WeakMap();
+  for (const el of typedAt.keys()) veiled().delete(el);
+  typedAt.clear();
+  pauses = [];
+  replacing = null;
   if (navigateTimer !== null) clearTimeout(navigateTimer);
   navigateTimer = null;
   for (const [type, fn] of LISTENERS) {

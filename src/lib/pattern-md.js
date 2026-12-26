@@ -32,7 +32,7 @@ function escapeLoose(s) {
 
 /**
  * A block quote that starts with a label; a text with several lines keeps them.
- * @param {string} label "Note" or "Said".
+ * @param {string} label "Note", "Said" or a bug report's question.
  * @param {string} value
  * @returns {string}
  */
@@ -59,13 +59,20 @@ export function renderPatternMarkdown(p) {
   const blocks = [`# ${escapeMarkdown(text(p.title, 120))}`];
 
   const count = p.steps.length;
-  const head = [`Pattern: step-by-step guide \u00b7 ${count} ${count === 1 ? 'step' : 'steps'} \u00b7 recorded ${formatLongDate(p.createdAt)} with Shuttle`];
+  const bug = p.report?.type === 'bug' ? p.report : null;
+  const what = bug ? 'Bug report' : 'Pattern: step-by-step guide';
+  const steps = bug && count === 0 ? '' : `${count} ${count === 1 ? 'step' : 'steps'} \u00b7 `;
+  const head = [`${what} \u00b7 ${steps}recorded ${formatLongDate(p.createdAt)} with Shuttle`];
   if (p.video?.link) head.push(`Video: ${escapeLoose(text(p.video.link))}`);
   blocks.push(head.join('\n'));
+  if (bug?.expected) blocks.push(quote('What I expected', bug.expected));
+  if (bug?.actual) blocks.push(quote('What happened instead', bug.actual));
+  if (bug && count > 0) blocks.push('The steps below show how to make the bug happen.');
 
   /** @type {string[]} */
   const facts = [];
-  if (p.goal) facts.push(`**Goal:** ${escapeMarkdown(text(p.goal, 300))}`);
+  // The goal is the title unless the author wrote one: a bug report does not repeat it.
+  if (p.goal && !(bug && p.goal === p.title)) facts.push(`**Goal:** ${escapeMarkdown(text(p.goal, 300))}`);
   if (p.startUrl) facts.push(`**Start at:** ${escapeLoose(text(p.startUrl))}`);
   const pre = p.preconditions.map((x) => text(x, 200)).filter((x) => x !== '');
   if (pre.length === 1) facts.push(`**Before you start:** ${escapeMarkdown(/** @type {string} */ (pre[0]))}`);

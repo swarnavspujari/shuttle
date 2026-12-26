@@ -59,6 +59,7 @@ test('the defaults are the values of section 16.4', () => {
     hideWords: [],
     allSitesAsked: false,
     lastKind: 'video',
+    keepHere: false,
     stepsHintSeen: false,
     screenBubble: { corner: 'bottom-left', size: 'M' },
   });
@@ -102,6 +103,7 @@ test('normalizeSettings keeps valid values and is idempotent', () => {
     hideWords: ['acme', 'project x'],
     allSitesAsked: true,
     lastKind: 'steps',
+    keepHere: true,
     stepsHintSeen: true,
     screenBubble: { corner: 'top-right', size: 'S' },
   };
@@ -173,6 +175,7 @@ test('toRecOptions: video options follow the settings and pass the protocol vali
     captureSteps: true,
     quality: 'highest',
     countdown: false,
+    keepHere: false,
   });
   assert.ok(isRecOptions(options));
 });
@@ -196,6 +199,7 @@ test('toRecOptions: capture steps only has no source, camera, tab audio or count
     captureSteps: true,
     quality: 'high',
     countdown: false,
+    keepHere: false,
   });
   assert.ok(isRecOptions(options));
   assert.equal(toRecOptions(normalizeSettings({ micOn: false }), 'steps').mic, false, 'Narrate off: no microphone');

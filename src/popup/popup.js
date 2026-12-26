@@ -128,6 +128,11 @@ function source() {
   return effectiveSource(S.settings.source, S.restricted);
 }
 
+/** @returns {boolean} The next recording goes to the server (one is set up, and it was not turned off). */
+function sends() {
+  return S.serverOrigin !== null && !S.settings.keepHere;
+}
+
 /** @returns {boolean} The microphone is wanted and allowed. */
 function micActive() {
   return S.settings.micOn && S.micPerm === 'granted';
@@ -142,7 +147,7 @@ function focusSoon(el) {
 // Live microphone and camera
 
 async function syncMic() {
-  const wanted = S.view === 'ready' && micActive() && (readyKind() === 'video' || S.serverOrigin !== null);
+  const wanted = S.view === 'ready' && micActive() && (readyKind() === 'video' || sends());
   const key = wanted ? (S.settings.micDeviceId ?? 'default') : '';
   if (key === live.micKey) return;
   live.micKey = key;
@@ -262,10 +267,13 @@ function renderFooter() {
   footEl.replaceChildren();
   footEl.hidden = S.view !== 'ready';
   if (S.view !== 'ready') return;
+  footEl.toggleAttribute('data-dest', S.serverOrigin !== null);
   if (S.serverOrigin) {
     footEl.append(
-      icon('server', { size: 16 }),
-      h('span', { class: 'pop-foot-text' }, 'Links go to ', h('span', { class: 'n-strong' }, hostOf(S.serverOrigin))),
+      destination(),
+      sends()
+        ? h('p', { class: 'pop-foot-text', id: 'pop-dest-hint' }, 'Links go to ', h('span', { class: 'n-strong' }, hostOf(S.serverOrigin)))
+        : h('p', { id: 'pop-dest-hint' }, `No link, transcript or ${readyKind() === 'steps' ? 'narration' : 'narrated steps'}: your server makes those. If you remove Shuttle the recording goes too: Save file keeps a copy.`),
     );
   } else {
     footEl.append(
@@ -293,7 +301,7 @@ async function runNoticeAction(id) {
     });
     if (!yes) return;
     try {
-      await send(TARGET.SW, MSG.JOB_DELETE, { videoId: recovered.id });
+      await send(TARGET.SW, MSG.JOB_DELETE, { videoId: recovered.id, origin: null });
       S.recovered = null;
       render();
     } catch {
@@ -567,8 +575,8 @@ function micMeter(locked) {
 /** @typedef {{ el: HTMLElement, focus: HTMLElement|null, actions?: HTMLElement|null }} View */
 
 const KINDS = /** @type {const} */ ([
-  { id: 'video', label: 'Video' },
-  { id: 'steps', label: 'Steps only' },
+  { id: 'video', label: 'Video', icon: 'video' },
+  { id: 'steps', label: 'Steps only', icon: null },
 ]);
 
 /** @returns {'video'|'steps'} What the popup is set up for: the last kind used (steps needs a tab). */
@@ -601,6 +609,7 @@ function kindPicker(current) {
             if (!disabled) void choose(option.id);
           },
         },
+        ...(option.icon ? [icon(option.icon, { size: 16 })] : []),
         option.label,
       ),
     );
@@ -611,6 +620,39 @@ function kindPicker(current) {
     event.preventDefault();
     const other = KINDS.find((o) => o.id !== current);
     if (other && !(other.id === 'steps' && S.restricted)) void choose(other.id);
+  });
+  return group;
+}
+
+const DESTINATIONS = /** @type {const} */ ([
+  { keepHere: false, id: 'server', label: 'Send to my server' },
+  { keepHere: true, id: 'here', label: 'Keep on this computer' },
+]);
+
+/**
+ * Where the recording goes, with a server set up: sent to it (makes a link) or kept on this
+ * computer. In the footer, so it is always in view. Remembered; sending is the default.
+ * @returns {HTMLElement}
+ */
+function destination() {
+  const keep = S.settings.keepHere;
+  const group = h('div', { class: 'n-seg n-seg-block pop-dest', role: 'radiogroup', 'aria-label': 'Where it goes', 'aria-describedby': 'pop-dest-hint' });
+  const choose = async (/** @type {boolean} */ keepHere) => {
+    if (keepHere === keep) return;
+    await change({ keepHere });
+    render();
+    focusSoon(footEl.querySelector('.pop-dest [aria-checked="true"]'));
+  };
+  for (const d of DESTINATIONS) {
+    const on = d.keepHere === keep;
+    group.append(
+      h('button', { type: 'button', role: 'radio', 'aria-checked': String(on), tabindex: on ? '0' : '-1', 'data-dest': d.id, onclick: () => void choose(d.keepHere) }, d.label),
+    );
+  }
+  group.addEventListener('keydown', (event) => {
+    if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    void choose(!keep);
   });
   return group;
 }
@@ -653,7 +695,7 @@ function buildReady() {
   const notices = pickNotices({
     lastError: S.lastError,
     recovered: S.recovered,
-    configured: S.serverOrigin !== null,
+    configured: sends(),
     serverStatus: S.serverStatus,
     freeBytes: S.freeBytes,
     diskWarnBytes: DISK_WARN_BYTES,
@@ -825,7 +867,7 @@ function buildReady() {
  */
 function buildStepsReady(frag, locked) {
   const card = h('div', { class: 'pop-card' });
-  const hasServer = S.serverOrigin !== null;
+  const hasServer = sends();
   const micRow = deviceRow({
     kind: 'mic',
     name: 'Narrate',
@@ -850,7 +892,7 @@ function buildStepsReady(frag, locked) {
     h(
       'p',
       { class: 'pop-row-hint', 'data-hint': 'narrate' },
-      hasServer ? 'Narrate (audio is used for the transcript only)' : 'Narrate needs your server, which writes the transcript. Set one up to use it.',
+      hasServer ? 'Narrate (audio is used for the transcript only)' : S.serverOrigin !== null ? 'To narrate, choose "Send to my server": it writes the transcript.' : 'Narrate needs your server, which writes the transcript. Set one up to use it.',
     ),
   );
   frag.append(
@@ -1089,7 +1131,7 @@ async function begin(kind, narrate = false) {
     await change(kind === 'steps' ? { lastKind: kind, stepsHintSeen: true } : { lastKind: kind });
     if (kind === 'steps') {
       // Narration needs the Narrate switch on, the microphone allowed and a server to write the transcript.
-      options.mic = narrate && micActive() && S.serverOrigin !== null;
+      options.mic = narrate && micActive() && sends();
     }
     if (kind === 'video') {
       options.source = source();

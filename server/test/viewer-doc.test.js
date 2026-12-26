@@ -213,7 +213,7 @@ for (const status of ['ready', 'recording']) {
     assert.equal(res.status, 200);
     const text = await res.text();
     assert.match(text, /class="v-main v-main-steps"/);
-    assert.ok(text.includes('<div class="v-notice" role="note"><span class="n-icon n-i-info" aria-hidden="true"></span><p>The video was removed to save space. The steps are below.</p></div>'));
+    assert.ok(text.includes('<div class="v-notice" role="note"><span class="n-icon n-i-video-off" aria-hidden="true"></span><p>The video was removed to save space. The steps are below.</p></div>'));
     for (const gone of ['<video', 'data-player', '/media', '/download', 'chapters', 'v-step-time', 'data-tabs']) assert.ok(!text.includes(gone), gone);
     assert.match(text, /<p class="v-meta n-muted">[^<]* · 6 steps<\/p>/, 'no duration of a video that is gone');
     assert.equal([...stepsArea(text).matchAll(/<li class="n-step"/g)].length, 6);
@@ -422,7 +422,7 @@ test('Print or save as PDF: a labelled button for JS only, shown when there are 
   assert.ok(!text.includes('data-print'), 'no steps, nothing to print');
   await sendPattern(env, v.id, JSON.stringify(PATTERN));
   text = await (await call(env, 'GET', `/v/${v.slug}`)).text();
-  assert.ok(text.includes('<button class="n-btn" type="button" data-print data-js hidden><span>Print or save as PDF</span></button>'));
+  assert.ok(text.includes('<button class="n-btn" type="button" data-print data-js hidden><span class="n-icon n-i-print" aria-hidden="true"></span><span>Print or save as PDF</span></button>'));
   assert.ok(text.includes(`<span class="v-print-only v-foot-link"> · https://shuttle.test/v/${v.slug}</span>`));
   assert.ok(!/\son[a-z]+=/.test(text) && !text.includes('style='), 'no inline handler or style (CSP)');
 });

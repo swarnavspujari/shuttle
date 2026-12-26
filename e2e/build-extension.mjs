@@ -32,6 +32,8 @@
  *    port of the CSP).
  *  - The files in `e2e/copy/src/`: inert pages whose sender kind is "popup" or "recorder" and the
  *    offscreen test hooks (`e2e-hooks.js`, added to offscreen.html).
+ *  - `e2e-folder.js` in the pages that use the owner's folder: a folder in the origin private file
+ *    system stands in for the picked one.
  */
 
 import crypto from 'node:crypto';
@@ -115,6 +117,12 @@ async function addRecorderSupport(dir, manifest, allSites) {
     offscreenHtml,
     html.replace('</head>', '    <script type="module" src="./e2e-hooks.js"></script>\n  </head>'),
   );
+  for (const page of ['options/options', 'review/review', 'library/library', 'offscreen/offscreen']) {
+    const file = path.join(dir, 'src', `${page}.html`);
+    const source = await readFile(file, 'utf8');
+    // First, so it runs before the page's own module.
+    await writeFile(file, source.replace(/<head>/, '<head>\n    <script type="module" src="../ui/e2e-folder.js"></script>'));
+  }
   return extensionIdOf(der);
 }
 

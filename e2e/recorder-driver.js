@@ -344,6 +344,7 @@ export function tabOptions(overrides = {}) {
     captureSteps: false,
     quality: 'standard',
     countdown: false,
+    keepHere: false,
     ...overrides,
   };
 }

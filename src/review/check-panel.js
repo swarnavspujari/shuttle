@@ -76,10 +76,10 @@ function webAddress(url) {
  */
 export function mountReplayTools({ parent, video, countEl }) {
   loadStyles();
-  const checkBtn = button({ label: 'Check steps', icon: 'check', size: 'sm', onClick: () => void openCheck(checkBtn, video) });
+  const checkBtn = button({ label: 'Check steps', icon: 'check-steps', size: 'sm', onClick: () => void openCheck(checkBtn, video) });
   const exportBtn = button({
     label: 'Export',
-    icon: 'download',
+    icon: 'file-code',
     iconAfter: 'chevron-down',
     size: 'sm',
     onClick: () =>

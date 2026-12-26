@@ -570,3 +570,85 @@ test('pill: Stop and Delete clicks on a hidden or covered pill do nothing; the k
   const sent = await pollUntil(async () => (await messagesOfType(h.sw, 'off/command'))[0], { message: 'stop by keyboard' });
   expect(sent).toMatchObject({ command: 'stop', reason: 'stopped' });
 });
+
+test('pill: only a press that began on the visible control counts, whatever the page does during it', async ({ h, page }) => {
+  await page.goto(`${h.origin}/bucket.html`);
+  const tabId = await mountUi(h, page, { kind: 'steps', bubble: false, rec: { kind: 'steps', source: null, micOn: false, cameraOn: false, stepCount: 0 } });
+  const pill = await extFrame(page, 'pill');
+  const finish = pill.getByRole('button', { name: 'Finish' });
+  const sent = async () => (await messagesOfType(h.sw, 'off/command')).length;
+  /** @param {import('@playwright/test').Locator} on */
+  const over = async (on) => {
+    for (let i = 0; i < 2; i += 1) {
+      const b = /** @type {{ x: number, y: number, width: number, height: number }} */ (await on.boundingBox());
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 3 });
+      await page.waitForTimeout(300);
+    }
+  };
+  const cover = (/** @type {boolean} */ on) =>
+    page.evaluate((show) => {
+      document.querySelector('#cover')?.remove();
+      if (!show) return;
+      const el = document.createElement('div');
+      el.id = 'cover';
+      el.style.cssText = 'position:fixed;inset:0;background:#fff;z-index:2147483647;pointer-events:none';
+      document.documentElement.append(el);
+    }, on);
+  await expect(finish).toBeVisible();
+
+  // Covered when the press begins, and shown during it.
+  await cover(true);
+  await over(finish);
+  await page.mouse.down();
+  await cover(false);
+  await page.waitForTimeout(500);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await sent(), 'covered at the press').toBe(0);
+
+  // Transparent when the press begins, and shown during it.
+  await page.evaluate(() => document.documentElement.style.setProperty('opacity', '0'));
+  await page.waitForTimeout(300);
+  await page.mouse.down();
+  await page.evaluate(() => document.documentElement.style.removeProperty('opacity'));
+  await page.waitForTimeout(500);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await sent(), 'transparent at the press').toBe(0);
+
+  // Hidden by Shuttle for a picture when the press begins: the person sees the page there.
+  await sendPage(h.sw, tabId, 'page/ui-shot', { sessionId: SESSION_ID, hidden: true });
+  await page.waitForTimeout(300);
+  await page.mouse.down();
+  await sendPage(h.sw, tabId, 'page/ui-shot', { sessionId: SESSION_ID, hidden: false });
+  await page.waitForTimeout(500);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await sent(), 'hidden for a picture at the press').toBe(0);
+
+  // Begun on something else in the pill, let go on Finish (Chrome sends Finish no click then).
+  await over(pill.getByText('Capturing steps · 0'));
+  await page.mouse.down();
+  await over(finish);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await sent(), 'begun somewhere else').toBe(0);
+
+  // Held for long, and covered when it ends.
+  await over(finish);
+  await page.mouse.down();
+  await cover(true);
+  await page.waitForTimeout(1300);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await sent(), 'covered at the end of a long press').toBe(0);
+  await cover(false);
+  await page.waitForTimeout(300);
+
+  // Visible when a normal press begins, hidden for a picture during it.
+  await page.mouse.down();
+  await sendPage(h.sw, tabId, 'page/ui-shot', { sessionId: SESSION_ID, hidden: true });
+  await page.waitForTimeout(250);
+  await page.mouse.up();
+  expect(await pollUntil(async () => (await messagesOfType(h.sw, 'off/command'))[0], { message: 'finish' })).toMatchObject({ command: 'stop', reason: 'stopped' });
+});

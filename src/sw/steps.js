@@ -170,12 +170,59 @@ function inTurn(take) {
 /** How long Stop waits for the steps still here (contracts 5.4). */
 const DRAIN_MS = 2000;
 
+/** How long Stop and Resume wait for the page (it can hang). */
+const PAGE_REPLY_MS = 1000;
+
 /**
- * Stop: waits until every step that arrived was handed to the recorder, at most DRAIN_MS.
+ * Sends to every frame of the recorded tab; settles at the first answer, or when none comes.
+ * @param {RecState} rec
+ * @param {string} type
+ * @param {Record<string, unknown>} fields
  * @returns {Promise<void>}
  */
-export async function drainSteps() {
+async function tellFrames(rec, type, fields) {
+  if (rec.tabId === null) return;
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
+  let timer;
+  await Promise.race([
+    send(TARGET.PAGE, type, { sessionId: rec.sessionId, ...fields }, { tabId: rec.tabId }).catch(() => undefined),
+    new Promise((resolve) => (timer = setTimeout(resolve, PAGE_REPLY_MS))),
+  ]);
+  clearTimeout(timer);
+}
+
+/**
+ * A pause is over: the page keeps what was typed during it private. Before the new state is stored,
+ * so before any step is taken again.
+ * @param {RecState} paused
+ * @param {number} to Epoch ms.
+ * @returns {Promise<void>}
+ */
+export async function endPause(paused, to) {
+  const pause = { from: paused.clockAt, to };
+  const list = [...(await pausesOf(paused.sessionId)), pause];
+  await chrome.storage.session.set({ [PAUSES_KEY]: { sessionId: paused.sessionId, list } });
+  await tellFrames(paused, MSG.STEPS_PAUSED, pause);
+}
+
+/** The pauses that ended, for pages that load later: `{ sessionId, list: { from, to }[] }` (epoch ms). */
+const PAUSES_KEY = 'stepPauses';
+
+/** @param {string} sessionId @returns {Promise<{ from: number, to: number }[]>} */
+async function pausesOf(sessionId) {
+  const stored = /** @type {any} */ ((await chrome.storage.session.get(PAUSES_KEY))[PAUSES_KEY]);
+  return stored?.sessionId === sessionId ? stored.list : [];
+}
+
+/**
+ * Stop: waits until every step that arrived was handed to the recorder, at most DRAIN_MS.
+ * @param {RecState|null} [typingIn] Stopped while recording: text still being typed comes first.
+ * @returns {Promise<void>}
+ */
+export async function drainSteps(typingIn = null) {
   const end = Date.now() + DRAIN_MS;
+  // Without any, no frame answers and this ends at once.
+  if (typingIn) await tellFrames(typingIn, MSG.STEPS_FLUSH, { stoppedAt: typingIn.clockAt });
   /** @type {Promise<unknown>|null} */
   let seen = null;
   // Again when another one arrived meanwhile.
@@ -465,6 +512,9 @@ export async function startSteps(rec) {
     await moveHideWords().catch(() => undefined);
     const settings = await loadSettings();
     const frames = [...new Set(results.map((r) => r.frameId))];
+    const pauses = await pausesOf(rec.sessionId);
+    const now = await getRecState();
+    if (now?.sessionId === rec.sessionId && now.state === 'paused') pauses.push({ from: now.clockAt, to: Date.now() });
     await Promise.all(
       frames.map((frameId) =>
         send(
@@ -472,7 +522,7 @@ export async function startSteps(rec) {
           MSG.STEPS_START,
           // The user's words go to the top frame only (frames of other sites never see them); the
           // recorder applies them again to every step (recheckStepEvent).
-          { sessionId: rec.sessionId, hideEmails: settings.hideEmails, words: frameId === 0 ? settings.hideWords : [] },
+          { sessionId: rec.sessionId, hideEmails: settings.hideEmails, words: frameId === 0 ? settings.hideWords : [], pauses },
           { tabId: /** @type {number} */ (rec.tabId), frameId },
         ).catch(() => undefined),
       ),

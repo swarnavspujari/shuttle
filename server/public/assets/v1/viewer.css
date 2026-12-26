@@ -44,6 +44,33 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A bug report's two texts: first on the page, as a card */
+.v-report {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.v-report dl {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.v-report dt {
+  font-weight: var(--fw-strong);
+}
+
+.v-report dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
 /* The summary under the title: label and value rows, two columns on a wide video page */
 .v-sum {
   display: grid;
@@ -777,6 +804,15 @@ a.v-chapter:focus-visible {
   .v-title {
     font-size: 24px;
     line-height: 32px;
+  }
+
+  .v-report {
+    margin-bottom: var(--space-4);
+  }
+
+  .v-report .n-badge {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
   .v-page .v-sum {

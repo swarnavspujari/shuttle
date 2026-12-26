@@ -67,7 +67,7 @@ test('link (PoC): a bad or oversize link never breaks the recording state or the
     const link = parseVideoInfo(videoInfo({ link: bad }), ORIGIN).link || null;
     assert.equal(link, null);
     assert.ok(isRecState({ ...state, link }), 'rec state still validates');
-    assert.ok(isJobProgress({ sending: null, preparing: false, transcript: null, edit: 'idle', server: 'sending', link }), 'progress still validates');
+    assert.ok(isJobProgress({ sending: null, preparing: false, transcript: null, edit: 'idle', server: 'sending', removal: 'none', link }), 'progress still validates');
   }
   // Without the check an oversize link would have made the message invalid.
   assert.ok(!isRecState({ ...state, link: `${ORIGIN}/v/${'a'.repeat(5000)}` }));

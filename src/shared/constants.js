@@ -8,7 +8,7 @@
 
 export const API_VERSION = 1;
 /** The extension version (manifest.json `version`; a unit test keeps them equal). The offscreen document has no `chrome.runtime.getManifest`. */
-export const APP_VERSION = '0.3.1';
+export const APP_VERSION = '0.4.0';
 export const PART_SIZE = 8 * 1024 * 1024;
 export const MAX_DURATION_MS = 7_200_000;
 export const LAST_MINUTES_WARN_MS = 300_000;

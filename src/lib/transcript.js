@@ -224,20 +224,30 @@ function capWords(text, max) {
 }
 
 /** A 4 to 8 digit run (spaces, dots or dashes between digits) after a word that says it is a code. */
-const SPOKEN_CODE = /\b(code|otp|pin|passcode|verification)\b([^\d\n]{0,30}?)(\d(?:[ .-]?\d){3,7})(?!\d)/gi;
+const SPOKEN_CODE = /\b(code|otp|pin|passcode|verification)\b([^\d]{0,30}?)(\d(?:(?:\s+|[.-])?\d){3,7})(?!\d)/gi;
+/** A card number, also when a line break or more spaces come between its digits. */
+const BROKEN_CARD = /(?<!\d)\d(?:(?:\s+|[.-])?\d){12,18}(?!\d)/g;
+/** An email address with a line break next to its "@" or before a dot of its domain. */
+const BROKEN_EMAIL = /[^\s@,;:"'<>()[\]{}]+(?:\s*\n\s*)?@(?:\s*\n\s*)?[^\s@,;:"'<>()[\]{}]+(?:\s*\n\s*)?\.[^\s@,;:"'<>()[\]{}]+/g;
 
 /**
  * Hides the private parts of a text that a person wrote or said, the way a typed value is hidden
  * (`redactText`: card numbers, emails with `hideEmails`, tokens, the user's words), and also a
  * 4 to 8 digit number that follows "code", "OTP", "PIN", "passcode" or "verification" ("my code is
- * 482913"), which a typed value would have been caught by its field.
+ * 482913"), which a typed value would have been caught by its field. A line break inside a private
+ * part hides nothing less: "Copy for AI" puts the lines of a note on one line.
  * @param {string} text
  * @param {{ hideEmails?: boolean, words?: string[] }} [redaction] The user's settings.
  * @returns {string}
  */
 export function hidePrivateText(text, redaction = {}) {
-  const spoken = text.replace(SPOKEN_CODE, (_m, word, gap) => `${word}${gap}[hidden]`);
-  return redactText(spoken, redaction).text;
+  // One of the user's phrases hides the whole text, as in `redactText`, whatever space is between its words.
+  const oneLine = (/** @type {string} */ s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  const line = oneLine(text);
+  if ((redaction.words ?? []).some((w) => oneLine(w) !== '' && line.includes(oneLine(w)))) return '[hidden]';
+  const spoken = text.replace(SPOKEN_CODE, (_m, word, gap) => `${word}${gap}[hidden]`)
+    .replace(BROKEN_CARD, (m) => (isLuhn(m.replace(/\D/g, '')) ? '[hidden]' : m));
+  return redactText(redaction.hideEmails === false ? spoken : spoken.replace(BROKEN_EMAIL, '[hidden]'), redaction).text;
 }
 
 /**

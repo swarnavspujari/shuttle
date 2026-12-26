@@ -23,6 +23,7 @@ function memoryStore() {
       } else {
         next = job;
       }
+      if (job.origin) next.origin = job.origin;
       jobs.set(job.id, next);
       return next;
     },
@@ -258,4 +259,50 @@ test('a job queued as first runs before the transcript parts and does not wait f
   await queue.drain();
   assert.deepEqual(ran, ['v_a:stitch', 'v_a:publish']);
   queue.stop();
+});
+
+test('a removal that waits is tried again when the queue starts; other waiting jobs are not', async () => {
+  const store = memoryStore();
+  /** @type {string[]} */
+  const ran = [];
+  /** @param {string} type @returns {Job} */
+  const waiting = (type) => ({ id: `v_a:${type}`, videoId: 'v_a', type: /** @type {any} */ (type), state: 'waiting', attempts: 1, runAfter: 0, version: 0, error: { code: ERR.E_SERVER_AUTH, message: '' } });
+  await store.putJob(waiting('delete-remote'));
+  await store.putJob(waiting('patch'));
+  const queue = createJobQueue({ store, handlers: { 'delete-remote': async (j) => void ran.push(j.type), patch: async (j) => void ran.push(j.type) } });
+  await queue.start();
+  assert.deepEqual(ran, ['delete-remote']);
+});
+
+test('a new send waits for the old copy to be deleted, also after a refused delete', async () => {
+  const store = memoryStore();
+  /** @type {string[]} */
+  const ran = [];
+  let refuse = true;
+  const queue = createJobQueue({
+    store,
+    handlers: {
+      'delete-remote': async (j) => {
+        if (refuse) throw new ShuttleError(ERR.E_SERVER_REJECTED, 'no');
+        ran.push(j.type);
+      },
+      'create-remote': async (j) => void ran.push(j.type),
+    },
+  });
+  await queue.queue('v_a', 'delete-remote', undefined, { origin: 'https://a.example' });
+  await queue.queue('v_a', 'create-remote');
+  await queue.drain();
+  assert.equal(store.jobs.get('v_a:delete-remote:https://a.example')?.state, 'failed');
+  assert.deepEqual(ran, []);
+  // To another server it can go: nothing of the old copy is there.
+  await queue.queue('v_a', 'create-remote', undefined, { origin: 'https://b.example' });
+  await queue.drain();
+  assert.deepEqual(ran, ['create-remote']);
+  await queue.queue('v_a', 'create-remote', undefined, { origin: 'https://a.example' });
+  await queue.drain();
+  assert.deepEqual(ran, ['create-remote']);
+  ran.length = 0;
+  refuse = false;
+  await queue.retry('v_a', 'delete-remote');
+  assert.deepEqual(ran, ['delete-remote', 'create-remote']);
 });
